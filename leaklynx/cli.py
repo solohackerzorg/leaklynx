@@ -1,0 +1,163 @@
+"""LeakLynx command-line interface."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import __version__
+from .report import csv_report, json_report, sarif_report, text_report
+from .scanner import (
+    SEVERITY_ORDER,
+    install_pre_commit_hook,
+    scan_git_history,
+    scan_paths,
+    scan_staged,
+)
+from .style import banner, colors_enabled, enable_windows_ansi, gradient
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="leaklynx",
+        description="LeakLynx: find leaked API keys, tokens, passwords and "
+                    "private keys before they reach GitHub.",
+    )
+    p.add_argument("paths", nargs="*", help="files or folders to scan (default: interactive menu / current folder)")
+    p.add_argument("--staged", action="store_true", help="scan staged git changes only (pre-commit mode)")
+    p.add_argument("--git-history", action="store_true", help="scan git history for secrets ever committed")
+    p.add_argument("--max-commits", type=int, default=500, help="history depth for --git-history")
+    p.add_argument("--install-hook", action="store_true", help="install LeakLynx as a git pre-commit hook")
+    p.add_argument("--format", choices=["text", "json", "csv", "sarif"], default="text")
+    p.add_argument("--output", "-o", help="write the report to this file")
+    p.add_argument("--min-severity", choices=list(SEVERITY_ORDER), default="low")
+    p.add_argument("--fail-on", choices=list(SEVERITY_ORDER) + ["none"], default="high",
+                   help="exit 1 when a finding is at least this severe (default: high)")
+    p.add_argument("--exclude", action="append", default=[], metavar="GLOB",
+                   help="exclude paths matching GLOB (repeatable)")
+    p.add_argument("--max-size", type=float, default=2.0, metavar="MB",
+                   help="skip files larger than this many MB (default: 2)")
+    p.add_argument("--no-entropy", action="store_true", help="disable high-entropy detection")
+    p.add_argument("--show-secrets", action="store_true",
+                   help="show full secrets instead of redacted values (careful!)")
+    p.add_argument("--baseline", metavar="FILE",
+                   help="suppress findings whose fingerprint is in this baseline JSON")
+    p.add_argument("--write-baseline", metavar="FILE",
+                   help="write current findings as a baseline JSON and exit 0")
+    p.add_argument("--no-color", action="store_true")
+    p.add_argument("--quiet", "-q", action="store_true", help="no banner")
+    p.add_argument("--version", action="version", version=f"leaklynx {__version__}")
+    return p
+
+
+def _interactive() -> list[str] | None:
+    print(gradient("  What should the lynx scan?"))
+    print("   [1] Current folder")
+    print("   [2] A folder or file path")
+    print("   [3] Staged git changes")
+    print("   [4] Git history")
+    try:
+        choice = input("  Choice [1]: ").strip() or "1"
+    except EOFError:
+        return ["."]
+    if choice == "2":
+        return [input("  Path: ").strip() or "."]
+    if choice == "3":
+        return ["--staged"]
+    if choice == "4":
+        return ["--git-history"]
+    return ["."]
+
+
+def main(argv: list[str] | None = None) -> int:
+    enable_windows_ansi()
+    args = build_parser().parse_args(argv)
+    color = colors_enabled(args.no_color) and args.format == "text" and not args.output
+
+    if not args.quiet and args.format == "text":
+        print(banner(color))
+        print()
+
+    if args.install_hook:
+        try:
+            hook = install_pre_commit_hook()
+        except RuntimeError as exc:
+            print(f"❌ {exc}", file=sys.stderr)
+            return 2
+        print(f"✅ Pre-commit hook installed: {hook}")
+        print("   Commits containing high/critical secrets will now be blocked.")
+        return 0
+
+    paths = args.paths
+    if not paths and not args.staged and not args.git_history:
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            picked = _interactive()
+            if picked == ["--staged"]:
+                args.staged = True
+            elif picked == ["--git-history"]:
+                args.git_history = True
+            else:
+                paths = picked or ["."]
+        else:
+            paths = ["."]
+
+    entropy = not args.no_entropy
+    try:
+        if args.staged:
+            result = scan_staged(entropy=entropy)
+        elif args.git_history:
+            result = scan_git_history(entropy=entropy, max_commits=args.max_commits)
+        else:
+            result = scan_paths(paths, excludes=args.exclude,
+                                max_size=int(args.max_size * 1_000_000),
+                                entropy=entropy)
+    except RuntimeError as exc:
+        print(f"❌ {exc}", file=sys.stderr)
+        return 2
+
+    min_level = SEVERITY_ORDER[args.min_severity]
+    result.findings = [f for f in result.findings
+                       if SEVERITY_ORDER[f.severity] >= min_level]
+
+    if args.write_baseline:
+        data = {"fingerprints": sorted({f.fingerprint for f in result.findings})}
+        Path(args.write_baseline).write_text(json.dumps(data, indent=2))
+        print(f"✅ Baseline written: {args.write_baseline} "
+              f"({len(data['fingerprints'])} fingerprints, no secrets stored)")
+        return 0
+
+    if args.baseline:
+        try:
+            known = set(json.loads(Path(args.baseline).read_text()).get("fingerprints", []))
+        except (OSError, ValueError) as exc:
+            print(f"❌ Cannot read baseline: {exc}", file=sys.stderr)
+            return 2
+        before = len(result.findings)
+        result.findings = [f for f in result.findings if f.fingerprint not in known]
+        if before != len(result.findings) and args.format == "text":
+            print(f"ℹ️  {before - len(result.findings)} known finding(s) suppressed by baseline.\n")
+
+    if args.format == "json":
+        report = json_report(result, args.show_secrets)
+    elif args.format == "csv":
+        report = csv_report(result, args.show_secrets)
+    elif args.format == "sarif":
+        report = sarif_report(result, args.show_secrets)
+    else:
+        report = text_report(result, color=color, show_secret=args.show_secrets)
+
+    if args.output:
+        Path(args.output).write_text(report, encoding="utf-8")
+        print(f"📄 Report written: {args.output} ({len(result.findings)} findings)")
+    else:
+        print(report)
+
+    if args.fail_on == "none":
+        return 0
+    threshold = SEVERITY_ORDER[args.fail_on]
+    return 1 if any(SEVERITY_ORDER[f.severity] >= threshold for f in result.findings) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
