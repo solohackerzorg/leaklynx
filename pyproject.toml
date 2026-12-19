@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "leaklynx"
+version = "1.0.0"
+description = "LeakLynx: open source secrets scanner CLI that finds leaked API keys, tokens, passwords and private keys in code, staged changes and git history before they reach GitHub"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Muhammad Naseer" }]
+keywords = [
+  "secrets-scanner", "secret-scanning", "api-key-scanner", "credential-leak",
+  "github-security", "git-secrets", "devsecops", "security-tools",
+  "bug-bounty", "pre-commit", "sarif", "cli", "python",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Security",
+  "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.urls]
+Homepage = "https://github.com/solohackerzorg/leaklynx"
+Repository = "https://github.com/solohackerzorg/leaklynx"
+Issues = "https://github.com/solohackerzorg/leaklynx/issues"
+
+[project.scripts]
+leaklynx = "leaklynx.cli:main"
+
+[tool.setuptools]
+packages = ["leaklynx"]
