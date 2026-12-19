@@ -99,6 +99,24 @@ def test_leaklynxignore(tmp_path=None):
     assert result.findings == []
 
 
+def test_exclude_fixture_dirs_like_ci_self_scan():
+    # CI self-scan excludes tests/ and examples/ (fake-secret fixtures)
+    # explicitly, so it must pass even without .leaklynxignore present,
+    # while real code findings are still reported.
+    import tempfile
+    root = Path(tempfile.mkdtemp())
+    for sub in ("tests", "examples"):
+        folder = root / sub
+        folder.mkdir()
+        (folder / "fixture.py").write_text(f'key = "{FAKE_AWS}"\n')
+    (root / "app.py").write_text("print('hello')\n")
+    clean = scan_paths([str(root)], excludes=["tests/*", "examples/*"])
+    assert clean.findings == []
+    (root / "app.py").write_text(f'key = "{FAKE_AWS}"\n')
+    flagged = scan_paths([str(root)], excludes=["tests/*", "examples/*"])
+    assert [f.file for f in flagged.findings] == ["app.py"]
+
+
 def test_reports():
     result = ScanResult(findings=scan_line(f'key = "{FAKE_AWS}"', "a.py", 1),
                         files_scanned=1, lines_scanned=1)
