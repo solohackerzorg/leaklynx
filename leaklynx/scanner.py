@@ -127,10 +127,19 @@ def load_ignore_patterns(root: Path) -> list[str]:
 
 
 def _ignored(rel: str, patterns: list[str]) -> bool:
+    # Normalise separators so ignore patterns like "tests/" or
+    # "tests/*" match on Windows paths too, not only POSIX ones.
+    rel = rel.replace("\\", "/")
+    if rel.startswith("./"):
+        rel = rel[2:]
+    normalised = []
+    for p in patterns:
+        p = p.replace("\\", "/")
+        normalised.append(p[2:] if p.startswith("./") else p)
     return any(
         fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(rel, p.rstrip("/") + "/*")
         or rel.startswith(p.rstrip("/") + "/")
-        for p in patterns
+        for p in normalised
     )
 
 
@@ -147,7 +156,7 @@ def iter_files(paths, excludes, max_size: int):
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
             for name in filenames:
                 fpath = Path(dirpath) / name
-                rel = str(fpath.relative_to(path))
+                rel = fpath.relative_to(path).as_posix()
                 if fpath.suffix.lower() in SKIP_EXTS:
                     continue
                 if _ignored(rel, ignore) or _ignored(rel, excludes):
