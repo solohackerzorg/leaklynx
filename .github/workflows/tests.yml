@@ -20,5 +20,10 @@ jobs:
         run: pip install pytest
       - name: Run tests
         run: pytest -q
+      # tests/ and examples/ contain fake secrets on purpose (fixtures).
+      # Exclude them explicitly here so the self-scan does not depend
+      # solely on .leaklynxignore being present in the checkout.
       - name: Self-scan with LeakLynx
-        run: python -m leaklynx . --no-color --fail-on critical
+        run: >-
+          python -m leaklynx . --no-color --fail-on critical
+          --exclude 'tests/*' --exclude 'examples/*'
