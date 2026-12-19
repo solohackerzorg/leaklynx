@@ -1,0 +1,6 @@
+# Example ONLY: every value below is fake. Run: leaklynx examples/
+# Real code should read secrets from environment variables instead.
+
+AWS_KEY = "AKIAIOSFODNN7EXAMPLE"  # leaklynx:allow
+DATABASE_URL = "postgres://admin:fake-password@db.example.com/app"
+API_KEY = "your_api_key_here"  # placeholder, LeakLynx ignores this
