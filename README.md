@@ -1,9 +1,9 @@
 # LeakLynx: Open Source Secrets Scanner CLI to Find Leaked API Keys, Tokens and Passwords in Code
 
-[![Tests](https://github.com/solohackerzorg/leaklynx/actions/workflows/tests.yml/badge.svg)](https://github.com/solohackerzorg/leaklynx/actions/workflows/tests.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
-[![GitHub stars](https://img.shields.io/github/stars/solohackerzorg/leaklynx?style=social)](https://github.com/solohackerzorg/leaklynx/stargazers)
+[![LeakLynx tests status](https://github.com/solohackerzorg/leaklynx/actions/workflows/tests.yml/badge.svg)](https://github.com/solohackerzorg/leaklynx/actions/workflows/tests.yml)
+[![LeakLynx MIT license](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![LeakLynx requires Python 3.10 or newer](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
+[![Star LeakLynx on GitHub](https://img.shields.io/github/stars/solohackerzorg/leaklynx?style=social)](https://github.com/solohackerzorg/leaklynx/stargazers)
 
 **LeakLynx is a free, open source secrets scanner written in Python that finds leaked API keys, access tokens, passwords, database credentials and private keys in your code, staged git changes and git history, before they reach GitHub.** Zero dependencies, a colourful terminal interface, redacted output by default, and JSON, CSV and SARIF reports for CI pipelines and GitHub code scanning.
 
@@ -166,15 +166,19 @@ Detection rules live in `leaklynx/patterns.py`; adding a new provider format is 
 
 Issues and pull requests are welcome. If LeakLynx saved you from a leaked key, a star helps other developers find it. Please use fake values in tests and issues, never real secrets.
 
+## Related open source tools
+
+More free, open source security and developer tools by the same author:
+
+- [OrphanDNS subdomain takeover checker](https://github.com/solohackerzorg/orphandns): automated subdomain discovery and dangling CNAME detection for bug bounty recon and DNS security audits.
+- [NetDoctor domain health checker](https://github.com/solohackerzorg/netdoctor): check DNS, email authentication, TLS and domain health in one place. [Live demo](https://solohackerzorg.github.io/netdoctor/).
+- [PR Tracker GitHub pull request tracker](https://github.com/solohackerzorg/pr-tracker): track your open source pull requests across repositories. [Live demo](https://solohackerzorg.github.io/pr-tracker/).
+- [GhostPixel](https://github.com/solohackerzorg/ghostpixel): LSB steganography and XOR vault for BMP images.
+- [Muhammad Naseer on GitHub](https://github.com/solohackerzorg): author profile with more security tools and open source contributions.
+
 ## Author
 
 Built by **Muhammad Naseer** ([@solohackerzorg](https://github.com/solohackerzorg)), cyber security student and open source contributor from Islamabad, Pakistan.
-
-More open source security and developer tools by the same author:
-
-- [OrphanDNS](https://github.com/solohackerzorg/orphandns): automated subdomain takeover checker with auto subdomain discovery and dangling CNAME detection
-- [PR Tracker](https://github.com/solohackerzorg/pr-tracker): GitHub pull request tracker CLI for open source contributors
-- [GhostPixel](https://github.com/solohackerzorg/ghostpixel): LSB steganography and XOR vault for BMP images
 
 Follow [@solohackerzorg](https://github.com/solohackerzorg) on GitHub for new security tools and open source contributions.
 

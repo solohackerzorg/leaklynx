@@ -11,9 +11,10 @@ requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Muhammad Naseer" }]
 keywords = [
-  "secrets-scanner", "secret-scanning", "api-key-scanner", "credential-leak",
-  "github-security", "git-secrets", "devsecops", "security-tools",
-  "bug-bounty", "pre-commit", "sarif", "cli", "python",
+  "secrets-scanner", "secret-scanning", "api-key-scanner", "leaked-api-keys",
+  "credential-leak", "password-scanner", "private-key-scanner",
+  "github-security", "git-secrets", "git-history", "devsecops",
+  "security-tools", "bug-bounty", "pre-commit", "sarif", "cli", "python",
 ]
 classifiers = [
   "Development Status :: 4 - Beta",
