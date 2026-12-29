@@ -1,5 +1,8 @@
 name: Tests
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -10,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,5 +28,5 @@ jobs:
       # solely on .leaklynxignore being present in the checkout.
       - name: Self-scan with LeakLynx
         run: >-
-          python -m leaklynx . --no-color --fail-on critical
+          python -m leaklynx . --no-color --fail-on high
           --exclude 'tests/*' --exclude 'examples/*'
