@@ -127,3 +127,57 @@ def sarif_report(result, show_secret: bool = False) -> str:
         }],
     }
     return json.dumps(sarif, indent=2)
+
+
+def _gh_escape(value: str) -> str:
+    # Workflow-command property escaping: a scanned file name must not
+    # be able to break out of the annotation and inject commands.
+    return (sanitize_text(str(value)).replace("%", "%25")
+            .replace("\r", "%0D").replace("\n", "%0A")
+            .replace(":", "%3A").replace(",", "%2C"))
+
+
+def github_annotations(result) -> str:
+    """GitHub Actions workflow commands: one annotation per finding.
+
+    Secrets are always redacted here; annotations land in public CI
+    logs and on pull requests, so --show-secrets never applies.
+    """
+    level = {"critical": "error", "high": "error",
+             "medium": "warning", "low": "notice"}
+    lines = []
+    for f in result.findings:
+        title = _gh_escape(f"LeakLynx: {f.rule_name} ({f.severity})")
+        message = _gh_escape(
+            f"{f.description} Redacted value: {f.redacted}. "
+            "Rotate the secret; deleting the line is not enough.")
+        lines.append(
+            f"::{level[f.severity]} file={_gh_escape(f.file)},"
+            f"line={max(f.line, 1)},title={title}::{message}")
+    return "\n".join(lines)
+
+
+def markdown_summary(result) -> str:
+    """Markdown table for $GITHUB_STEP_SUMMARY. Always redacted."""
+    counts = summary_counts(result.findings)
+    lines = ["## LeakLynx Secret Leak Guard", ""]
+    if not result.findings:
+        lines.append("Clean. No secrets found in "
+                     f"{result.files_scanned} files.")
+        return "\n".join(lines) + "\n"
+    lines.append(f"**{len(result.findings)} finding(s)** in "
+                 f"{result.files_scanned} files scanned: "
+                 + ", ".join(f"{counts[s]} {s}" for s in
+                             ("critical", "high", "medium", "low")
+                             if counts.get(s)) + ".")
+    lines += ["", "| Severity | Rule | File | Line | Value |",
+              "|---|---|---|---|---|"]
+    for f in sorted(result.findings,
+                    key=lambda x: (-SEVERITY_ORDER[x.severity],
+                                   x.file, x.line)):
+        cell = sanitize_text(f.file).replace("|", "\\|")
+        lines.append(f"| {f.severity} | {f.rule_name} | `{cell}` "
+                     f"| {f.line} | `{f.redacted}` |")
+    lines += ["", "Rotate every leaked secret. Deleting the line is "
+              "not enough, git history remembers."]
+    return "\n".join(lines) + "\n"

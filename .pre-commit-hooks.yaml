@@ -1,0 +1,15 @@
+- id: leaklynx
+  name: LeakLynx Secret Leak Guard
+  description: Scan staged files for leaked API keys, tokens and passwords.
+  entry: leaklynx --quiet --no-color --fail-on high
+  language: python
+  types: [text]
+  pass_filenames: true
+
+- id: leaklynx-staged
+  name: LeakLynx Secret Leak Guard (staged diff)
+  description: Scan the staged git diff, including .env files, before committing.
+  entry: leaklynx --staged --quiet --no-color --fail-on high
+  language: python
+  always_run: true
+  pass_filenames: false

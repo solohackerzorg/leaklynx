@@ -138,7 +138,8 @@ def _env_secret(line: str):
 
 
 def scan_line(line: str, file: str, lineno: int, source: str = "file",
-              entropy: bool = True) -> list[Finding]:
+              entropy: bool = True,
+              entropy_threshold: float = 4.5) -> list[Finding]:
     if ALLOW_MARKER in line:
         return []
     pending: list[tuple] = []  # (rule_id, name, severity, secret, description)
@@ -165,7 +166,7 @@ def scan_line(line: str, file: str, lineno: int, source: str = "file",
                 "file. Keep .env out of git and rotate the value if it "
                 "was ever committed."))
     if entropy:
-        for value, _pos in entropy_candidates(line):
+        for value, _pos in entropy_candidates(line, entropy_threshold):
             if value in seen_secrets or any(value in s or s in value for s in seen_secrets):
                 continue
             seen_secrets.add(value)
@@ -268,7 +269,8 @@ def iter_files(paths, excludes, max_size: int):
 
 
 def scan_paths(paths, excludes=(), max_size: int = 2_000_000,
-               entropy: bool = True) -> ScanResult:
+               entropy: bool = True,
+               entropy_threshold: float = 4.5) -> ScanResult:
     result = ScanResult()
     for fpath, rel in iter_files(paths, list(excludes), max_size):
         try:
@@ -281,11 +283,14 @@ def scan_paths(paths, excludes=(), max_size: int = 2_000_000,
         text = data.decode("utf-8", errors="ignore")
         for i, line in enumerate(text.splitlines(), 1):
             result.lines_scanned += 1
-            result.findings.extend(scan_line(line, rel, i, entropy=entropy))
+            result.findings.extend(scan_line(
+                line, rel, i, entropy=entropy,
+                entropy_threshold=entropy_threshold))
     return result
 
 
-def _scan_diff(diff_text: str, source: str, entropy: bool = True) -> ScanResult:
+def _scan_diff(diff_text: str, source: str, entropy: bool = True,
+               entropy_threshold: float = 4.5) -> ScanResult:
     result = ScanResult()
     current_file = "?"
     lineno = 0
@@ -305,7 +310,9 @@ def _scan_diff(diff_text: str, source: str, entropy: bool = True) -> ScanResult:
             lineno += 1
             result.lines_scanned += 1
             result.findings.extend(
-                scan_line(line[1:], current_file, lineno, source=source, entropy=entropy))
+                scan_line(line[1:], current_file, lineno, source=source,
+                          entropy=entropy,
+                          entropy_threshold=entropy_threshold))
         elif line.startswith("\\"):
             pass  # "\ No newline at end of file" is not a content line
         elif not line.startswith("-"):
@@ -322,17 +329,19 @@ def _git(args: list[str], cwd: str = ".") -> str:
     return proc.stdout
 
 
-def scan_staged(cwd: str = ".", entropy: bool = True) -> ScanResult:
+def scan_staged(cwd: str = ".", entropy: bool = True,
+                entropy_threshold: float = 4.5) -> ScanResult:
     diff = _git(["diff", "--cached", "-U0", "--no-color"], cwd)
-    return _scan_diff(diff, "staged", entropy)
+    return _scan_diff(diff, "staged", entropy, entropy_threshold)
 
 
 def scan_git_history(cwd: str = ".", entropy: bool = True,
-                     max_commits: int = 500) -> ScanResult:
+                     max_commits: int = 500,
+                     entropy_threshold: float = 4.5) -> ScanResult:
     if max_commits < 1:
         raise ValueError("max_commits must be at least 1")
     diff = _git(["log", "-p", "-U0", "--no-color", f"-{max_commits}", "--all"], cwd)
-    result = _scan_diff(diff, "history", entropy)
+    result = _scan_diff(diff, "history", entropy, entropy_threshold)
     # Same secret in many commits: keep first occurrence per fingerprint.
     seen, unique = set(), []
     for f in result.findings:

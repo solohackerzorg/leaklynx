@@ -3,11 +3,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 from . import __version__
-from .report import csv_report, json_report, sarif_report, text_report
+from .patterns import RULES
+from .report import (
+    csv_report,
+    github_annotations,
+    json_report,
+    markdown_summary,
+    sarif_report,
+    text_report,
+)
 from .scanner import (
     SEVERITY_ORDER,
     install_pre_commit_hook,
@@ -39,6 +48,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-size", type=float, default=2.0, metavar="MB",
                    help="skip files larger than this many MB (default: 2)")
     p.add_argument("--no-entropy", action="store_true", help="disable high-entropy detection")
+    p.add_argument("--entropy-threshold", type=float, default=4.5, metavar="BITS",
+                   help="Shannon entropy threshold for random-looking "
+                        "secrets (default: 4.5; lower = more sensitive)")
+    p.add_argument("--annotations", action="store_true",
+                   help="print GitHub Actions annotations (always redacted) "
+                        "after the report")
+    p.add_argument("--github-summary", action="store_true",
+                   help="append a Markdown summary to $GITHUB_STEP_SUMMARY "
+                        "when running in GitHub Actions")
+    p.add_argument("--list-rules", action="store_true",
+                   help="list every detection rule and exit")
     p.add_argument("--show-secrets", action="store_true",
                    help="show full secrets instead of redacted values (careful!)")
     p.add_argument("--baseline", metavar="FILE",
@@ -81,6 +101,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--max-size must be greater than 0")
     if args.max_commits < 1:
         parser.error("--max-commits must be at least 1")
+    if not 0 < args.entropy_threshold <= 8:
+        parser.error("--entropy-threshold must be between 0 and 8")
+    if args.list_rules:
+        for rule in RULES:
+            print(f"{rule.id:<22} [{rule.severity:<8}] {rule.name}")
+        print(f"{'env-secret':<22} [{'high':<8}] Secret in .env file")
+        print(f"{'high-entropy':<22} [{'medium':<8}] High-entropy string")
+        print(f"\n{len(RULES) + 2} checks in total.")
+        return 0
     color = colors_enabled(args.no_color) and args.format == "text" and not args.output
 
     if not args.quiet and args.format == "text":
@@ -122,14 +151,17 @@ def main(argv: list[str] | None = None) -> int:
     entropy = not args.no_entropy
     try:
         if args.staged:
-            result = scan_staged(cwd=repo, entropy=entropy)
+            result = scan_staged(cwd=repo, entropy=entropy,
+                                 entropy_threshold=args.entropy_threshold)
         elif args.git_history:
-            result = scan_git_history(cwd=repo, entropy=entropy,
-                                      max_commits=args.max_commits)
+            result = scan_git_history(
+                cwd=repo, entropy=entropy, max_commits=args.max_commits,
+                entropy_threshold=args.entropy_threshold)
         else:
-            result = scan_paths(paths, excludes=args.exclude,
-                                max_size=int(args.max_size * 1_000_000),
-                                entropy=entropy)
+            result = scan_paths(
+                paths, excludes=args.exclude,
+                max_size=int(args.max_size * 1_000_000), entropy=entropy,
+                entropy_threshold=args.entropy_threshold)
     except (RuntimeError, OSError) as exc:
         print(f"❌ {exc}", file=sys.stderr)
         return 2
@@ -184,6 +216,16 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(report)
 
+    if args.annotations and result.findings:
+        print(github_annotations(result))
+    if args.github_summary:
+        summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary_path:
+            try:
+                with open(summary_path, "a", encoding="utf-8") as fh:
+                    fh.write(markdown_summary(result))
+            except OSError as exc:
+                print(f"Cannot write step summary: {exc}", file=sys.stderr)
     if args.fail_on == "none":
         return 0
     threshold = SEVERITY_ORDER[args.fail_on]

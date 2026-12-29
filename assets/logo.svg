@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 220" role="img" aria-label="LeakLynx Secret Leak Guard">
+<defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#00e5ff"/><stop offset=".55" stop-color="#7c4dff"/><stop offset="1" stop-color="#ff40c8"/></linearGradient></defs>
+<rect width="720" height="220" rx="28" fill="#070b16"/>
+<g fill="none" stroke="url(#g)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+<path d="M105 32 L158 52 V108 C158 146 134 172 105 188 C76 172 52 146 52 108 V52 Z"/>
+<path d="M62 110 C82 84 128 84 148 110 C128 136 82 136 62 110 Z"/>
+<circle cx="105" cy="110" r="15"/>
+<path d="M72 78 L58 58 M138 78 L152 58"/>
+</g>
+<circle cx="105" cy="110" r="6" fill="#ff40c8"/>
+<text x="195" y="102" font-family="Segoe UI, Arial, sans-serif" font-size="56" font-weight="800" fill="#ffffff">Leak<tspan fill="#00e5ff">Lynx</tspan></text>
+<text x="198" y="146" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700" letter-spacing="4" fill="#9fb3d9">SECRET LEAK GUARD</text>
+</svg>

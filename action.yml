@@ -1,0 +1,132 @@
+name: "LeakLynx Secret Leak Guard"
+description: >-
+  Scan your repository for leaked API keys, tokens, passwords and private
+  keys. Redacted annotations, SARIF for the Security tab, baseline support.
+author: "Muhammad Naseer"
+branding:
+  icon: "eye"
+  color: "purple"
+
+inputs:
+  path:
+    description: "File or folder to scan, relative to the workspace."
+    required: false
+    default: "."
+  fail-on:
+    description: "Fail the job when a finding is at least this severe: low, medium, high, critical or none."
+    required: false
+    default: "high"
+  min-severity:
+    description: "Only report findings at least this severe."
+    required: false
+    default: "low"
+  baseline:
+    description: "Path to a LeakLynx baseline JSON; known findings are suppressed."
+    required: false
+    default: ""
+  exclude:
+    description: "Comma-separated glob patterns to exclude, for example 'tests/*,examples/*'."
+    required: false
+    default: ""
+  entropy:
+    description: "Enable high-entropy detection for random-looking secrets."
+    required: false
+    default: "true"
+  entropy-threshold:
+    description: "Shannon entropy threshold (lower is more sensitive)."
+    required: false
+    default: "4.5"
+  sarif-file:
+    description: "Where to write the SARIF report. Empty disables SARIF."
+    required: false
+    default: "leaklynx.sarif"
+  upload-sarif:
+    description: "Upload the SARIF report to GitHub code scanning (needs security-events: write)."
+    required: false
+    default: "false"
+  annotations:
+    description: "Annotate findings directly on the pull request diff."
+    required: false
+    default: "true"
+  python-version:
+    description: "Python version used to run LeakLynx."
+    required: false
+    default: "3.12"
+
+outputs:
+  findings-count:
+    description: "Number of findings at or above min-severity."
+    value: ${{ steps.scan.outputs.findings-count }}
+  sarif-file:
+    description: "Path of the SARIF report that was written."
+    value: ${{ steps.scan.outputs.sarif-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Scan for leaked secrets
+      id: scan
+      shell: bash
+      env:
+        LL_PATH: ${{ inputs.path }}
+        LL_FAIL_ON: ${{ inputs.fail-on }}
+        LL_MIN_SEVERITY: ${{ inputs.min-severity }}
+        LL_BASELINE: ${{ inputs.baseline }}
+        LL_EXCLUDE: ${{ inputs.exclude }}
+        LL_ENTROPY: ${{ inputs.entropy }}
+        LL_ENTROPY_THRESHOLD: ${{ inputs.entropy-threshold }}
+        LL_SARIF_FILE: ${{ inputs.sarif-file }}
+        LL_ANNOTATIONS: ${{ inputs.annotations }}
+      run: |
+        set +e
+        args=("$LL_PATH" --no-color --quiet
+              --fail-on "$LL_FAIL_ON"
+              --min-severity "$LL_MIN_SEVERITY"
+              --entropy-threshold "$LL_ENTROPY_THRESHOLD"
+              --github-summary)
+        if [ "$LL_ENTROPY" != "true" ]; then
+          args+=(--no-entropy)
+        fi
+        if [ -n "$LL_BASELINE" ]; then
+          args+=(--baseline "$LL_BASELINE")
+        fi
+        if [ "$LL_ANNOTATIONS" = "true" ]; then
+          args+=(--annotations)
+        fi
+        IFS=',' read -ra globs <<< "$LL_EXCLUDE"
+        for glob in "${globs[@]}"; do
+          glob="$(echo "$glob" | xargs)"
+          if [ -n "$glob" ]; then
+            args+=(--exclude "$glob")
+          fi
+        done
+
+        # Human-readable report plus annotations in the log.
+        PYTHONPATH="$GITHUB_ACTION_PATH" python -m leaklynx "${args[@]}"
+        status=$?
+
+        # Machine-readable counts for outputs, and the SARIF report.
+        json_file="$(mktemp)"
+        PYTHONPATH="$GITHUB_ACTION_PATH" python -m leaklynx "${args[@]}" \
+          --format json --output "$json_file" --fail-on none > /dev/null
+        count="$(python -c "import json,sys; print(len(json.load(open(sys.argv[1]))['findings']))" "$json_file" 2>/dev/null || echo 0)"
+        echo "findings-count=$count" >> "$GITHUB_OUTPUT"
+
+        if [ -n "$LL_SARIF_FILE" ]; then
+          PYTHONPATH="$GITHUB_ACTION_PATH" python -m leaklynx "${args[@]}" \
+            --format sarif --output "$LL_SARIF_FILE" --fail-on none > /dev/null
+          echo "sarif-file=$LL_SARIF_FILE" >> "$GITHUB_OUTPUT"
+        fi
+        exit $status
+
+    - name: Upload SARIF to GitHub code scanning
+      if: ${{ inputs.upload-sarif == 'true' && inputs.sarif-file != '' && !cancelled() }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: leaklynx

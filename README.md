@@ -1,11 +1,13 @@
-# LeakLynx: Open Source Secrets Scanner CLI to Find Leaked API Keys, Tokens and Passwords in Code
+<p align="center"><img src="assets/logo.svg" alt="LeakLynx Secret Leak Guard" width="640"></p>
+
+# LeakLynx Secret Leak Guard: GitHub Action, Pre-commit Hook and CLI Secret Scanner
 
 [![LeakLynx tests status](https://github.com/solohackerzorg/leaklynx/actions/workflows/tests.yml/badge.svg)](https://github.com/solohackerzorg/leaklynx/actions/workflows/tests.yml)
 [![LeakLynx MIT license](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![LeakLynx requires Python 3.10 or newer](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Star LeakLynx on GitHub](https://img.shields.io/github/stars/solohackerzorg/leaklynx?style=social)](https://github.com/solohackerzorg/leaklynx/stargazers)
 
-**LeakLynx is a free, open source secrets scanner written in Python that finds leaked API keys, access tokens, passwords, database credentials and private keys in your code, staged git changes and git history, before they reach GitHub.** Zero dependencies, a colourful terminal interface, redacted output by default, and JSON, CSV and SARIF reports for CI pipelines and GitHub code scanning.
+**LeakLynx Secret Leak Guard is a free, open source secret scanner that finds leaked API keys, access tokens, passwords, database credentials and private keys in your code, staged git changes and git history, before attackers do.** Run it as a GitHub Action with pull request annotations and SARIF upload, as a pre-commit hook, or as a zero-dependency Python CLI. Redacted output by default, baseline support, and entropy detection for secrets that match no known format. [Try the browser demo](https://solohackerzorg.github.io/leaklynx/).
 
 One hard-coded AWS key pushed to a public repository can be found by bots within minutes and used to mine crypto, steal data or run up a cloud bill. LeakLynx is the pre-push check that catches the leak while it is still only on your machine, with the eyes of a lynx.
 
@@ -22,12 +24,13 @@ Developers leak credentials by accident every day: an API key pasted for a quick
 
 ## Features
 
-- **26 detection rules** for real credential formats: AWS access and secret keys, Google API keys and service-account JSON, GitHub and GitLab tokens, Slack tokens and webhooks, Stripe keys, OpenAI and Anthropic API keys, SendGrid, Twilio, npm and PyPI tokens, Telegram bot tokens, Discord webhooks, JWTs, Azure storage connection strings, Heroku keys, PEM private keys, database URLs with passwords, URLs with embedded credentials and hard-coded Bearer tokens.
+- **38 checks** for real credential formats: AWS, Google, GitHub, GitLab, Slack, Stripe, Shopify, Square, OpenAI, Anthropic, OpenRouter, SendGrid, Twilio, npm, PyPI, Telegram, Discord, DigitalOcean, Linear, Supabase, Cloudflare, HashiCorp Vault, Doppler, age secret keys, JWTs, Azure, Heroku, PEM private keys, database URLs with passwords, embedded-credential URLs, Bearer tokens, `.env` secrets and high-entropy strings. Run `leaklynx --list-rules` for the full list.
 - **Generic secret detection** for `api_key = "..."`, `password = "..."`, `client_secret = "..."` style assignments, including quoted keys in JSON and dict literals (`{"password": "..."}`), with placeholder filtering so `your_api_key_here` and `changeme` do not cry wolf.
 - **`.env` file scanning:** unquoted `KEY=value` secrets in `.env`, `.env.production` and `*.env` files are caught too, while placeholders, `${VAR}` references and public keys such as `NEXT_PUBLIC_...` are ignored.
 - **High-entropy detection** using Shannon entropy to catch random-looking secrets that match no known format, while skipping plain hashes and checksums.
 - **Three scan modes:** files and folders, staged git changes for pre-commit checks, and full git history to audit secrets committed in the past.
-- **Pre-commit hook installer:** `leaklynx --install-hook` blocks any commit that contains a high or critical secret.
+- **GitHub Action:** one step in your workflow, with pull request annotations on the exact diff line, a step summary table, SARIF upload to the Security tab, baseline and exclude inputs, and a `findings-count` output.
+- **Pre-commit, two ways:** the pre-commit framework hooks (`leaklynx`, `leaklynx-staged`) or the built-in installer, `leaklynx --install-hook`, which blocks any commit containing a high or critical secret.
 - **Baseline support:** accept known findings once with `--write-baseline`, then only new leaks fail the build. Baselines store fingerprints, never the secrets themselves.
 - **Reports for humans and machines:** colourful terminal output with severity pills, plus JSON, CSV and SARIF (GitHub code scanning) export.
 - **Redacted by default:** findings show `AKIA••••LE`, not the full credential, so reports are safe to share in issues and CI logs.
@@ -35,6 +38,59 @@ Developers leak credentials by accident every day: an API key pasted for a quick
 - **False-positive controls:** `.leaklynxignore` file, `--exclude` globs, inline `# leaklynx:allow` comments, binary and vendor folder skipping. Symlinked files inside a scanned tree are not followed, and a path that does not exist fails with an error instead of reporting clean.
 - **Zero dependencies, pure Python 3.10+.** Runs on Windows (PowerShell and cmd), macOS and Linux. Colour output auto-disables when piped or with `--no-color`.
 - **Interactive menu** when run without arguments, plus a gradient banner by Muhammad Naseer.
+
+## GitHub Action: Secret Leak Guard
+
+Add one step to your workflow and every push and pull request is scanned. Findings are annotated on the exact diff line, summarised in the job summary, and can be uploaded as SARIF to GitHub code scanning so they appear in the Security tab.
+
+```yaml
+name: Secret Leak Guard
+on: [push, pull_request]
+permissions:
+  contents: read
+  security-events: write   # only needed for upload-sarif
+jobs:
+  leaklynx:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: solohackerzorg/leaklynx@v2
+        with:
+          fail-on: high
+          upload-sarif: "true"
+```
+
+| Input | Default | What it does |
+|---|---|---|
+| `path` | `.` | File or folder to scan |
+| `fail-on` | `high` | Fail the job at this severity or above (`none` never fails) |
+| `min-severity` | `low` | Only report findings at least this severe |
+| `baseline` | | Baseline JSON path; known findings are suppressed |
+| `exclude` | | Comma-separated globs, for example `tests/*,examples/*` |
+| `entropy` | `true` | High-entropy detection on or off |
+| `entropy-threshold` | `4.5` | Entropy sensitivity; lower catches more |
+| `sarif-file` | `leaklynx.sarif` | SARIF report path; empty disables SARIF |
+| `upload-sarif` | `false` | Upload SARIF to GitHub code scanning |
+| `annotations` | `true` | Annotate findings on the pull request diff |
+| `python-version` | `3.12` | Python used to run the scanner |
+
+Outputs: `findings-count` and `sarif-file`. Annotations, summaries and SARIF are always redacted, so a leaked value never lands in a public CI log.
+
+**Baseline workflow:** run `leaklynx . --write-baseline .leaklynx-baseline.json` once, commit the baseline (it stores fingerprints, never secrets), then pass `baseline: .leaklynx-baseline.json` to the action. Only new leaks fail the build.
+
+## Pre-commit hook
+
+With the [pre-commit](https://pre-commit.com) framework:
+
+```yaml
+repos:
+  - repo: https://github.com/solohackerzorg/leaklynx
+    rev: v2.0.0
+    hooks:
+      - id: leaklynx-staged
+```
+
+Or without the framework, `leaklynx --install-hook` installs a git pre-commit hook directly.
 
 ## Installation
 
@@ -81,6 +137,7 @@ Export a SARIF report for GitHub code scanning or a JSON report for scripts:
 
 ```bash
 leaklynx . --format sarif --output leaklynx.sarif
+leaklynx --list-rules          # every detection check
 leaklynx . --format json --output report.json
 ```
 
@@ -138,7 +195,7 @@ No. LeakLynx runs fully offline on your machine, has zero dependencies, and reda
 
 ### Can I use LeakLynx in CI or GitHub Actions?
 
-Yes. LeakLynx exits with code 1 when a finding meets the `--fail-on` threshold (high by default), and it can write JSON, CSV or SARIF reports. Upload the SARIF file with GitHub code scanning to see findings in the Security tab.
+Yes. Use the Secret Leak Guard action (`solohackerzorg/leaklynx@v2`) for pull request annotations, a step summary and SARIF upload to the Security tab, or run the CLI directly: it exits with code 1 when a finding meets the `--fail-on` threshold (high by default) and writes JSON, CSV or SARIF reports.
 
 ### What is a high-entropy string and why is it flagged?
 
@@ -158,9 +215,9 @@ Detection rules live in `leaklynx/patterns.py`; adding a new provider format is 
 
 ## Roadmap
 
-- More provider rules (Shopify, Square, DigitalOcean, Cloudflare)
-- GitHub Action wrapper for one-line CI setup
+- More provider rules (request one in an issue)
 - Optional verified-live checks for providers that support safe validation
+- GitLab CI and Azure DevOps examples
 
 ## Contributing
 

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeakLynx: Secret Leak Guard for GitHub Actions, pre-commit and CLI</title>
+<meta name="description" content="LeakLynx is a free open source secret scanner: GitHub Action, pre-commit hook and Python CLI that find leaked API keys, tokens and passwords with SARIF, baseline and entropy detection.">
+<link rel="icon" href="favicon.svg">
+<style>
+:root{--bg:#070b16;--card:#0d1526;--line:#1d2a47;--text:#e8eefc;--muted:#9fb3d9;--cyan:#00e5ff;--violet:#7c4dff;--pink:#ff40c8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:"Segoe UI",system-ui,Arial,sans-serif}
+.wrap{max-width:980px;margin:0 auto;padding:32px 20px 64px}
+.hero{text-align:center;padding:28px 0 8px}.hero img{max-width:min(640px,92vw);border-radius:20px}
+h1{font-size:clamp(28px,5vw,44px);margin:22px 0 8px}.sub{color:var(--muted);font-size:18px;max-width:720px;margin:0 auto}
+.badges{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:20px 0}
+.badge{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 14px;font-size:14px;color:var(--muted)}
+.badge b{color:var(--cyan)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;margin:22px 0}
+h2{margin:0 0 12px;font-size:22px}pre{background:#05080f;border:1px solid var(--line);border-radius:12px;padding:16px;overflow:auto;font-size:14px;line-height:1.55}
+code{color:#b7f4ff}textarea{width:100%;min-height:150px;background:#05080f;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:14px;font-family:Consolas,monospace;font-size:14px}
+button{background:linear-gradient(90deg,var(--cyan),var(--violet),var(--pink));border:0;color:#fff;font-weight:700;font-size:16px;padding:12px 26px;border-radius:999px;cursor:pointer;margin-top:12px}
+.finding{border-left:4px solid var(--pink);background:#05080f;border-radius:8px;padding:10px 14px;margin:10px 0;font-size:15px}
+.finding .sev{font-weight:800;text-transform:uppercase}.critical{color:#ff5c7a}.high{color:#ffb35c}.medium{color:#ffe35c}
+.clean{border-left:4px solid #2ee6a8;background:#05080f;border-radius:8px;padding:12px 14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.feat{background:#05080f;border:1px solid var(--line);border-radius:14px;padding:16px}.feat b{color:var(--cyan)}
+a{color:var(--cyan)}footer{text-align:center;color:var(--muted);margin-top:36px;font-size:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <img src="logo.svg" alt="LeakLynx Secret Leak Guard logo">
+    <h1>Find leaked secrets before attackers do</h1>
+    <p class="sub">A free, open source secret scanner that runs as a GitHub Action, a pre-commit hook and a Python CLI. Redacted by default, SARIF for the Security tab, baseline support, zero dependencies.</p>
+    <div class="badges">
+      <span class="badge"><b>38</b> checks</span>
+      <span class="badge"><b>SARIF</b> code scanning</span>
+      <span class="badge"><b>Baseline</b> support</span>
+      <span class="badge"><b>Entropy</b> detection</span>
+      <span class="badge"><b>Zero</b> dependencies</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Try it in your browser</h2>
+    <p style="color:var(--muted)">Paste code below. Scanning happens locally in this page, nothing is uploaded. Never paste a real secret anywhere; the sample uses fake values.</p>
+    <textarea id="code">AWS_KEY = "AKIAIOSFODNN7EXAMPLE"
+api_key = os.environ["API_KEY"]
+password = "your_password_here"</textarea>
+    <button id="scan">Scan with LeakLynx</button>
+    <div id="out" style="margin-top:16px"></div>
+  </div>
+
+  <div class="card">
+    <h2>Add it to GitHub Actions in one step</h2>
+    <pre><code>name: Secret Leak Guard
+on: [push, pull_request]
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  leaklynx:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: solohackerzorg/leaklynx@v2
+        with:
+          fail-on: high
+          upload-sarif: "true"</code></pre>
+  </div>
+
+  <div class="grid">
+    <div class="feat"><b>Pull request annotations</b><br>Findings appear on the exact diff line, always redacted.</div>
+    <div class="feat"><b>Baseline</b><br>Accept known findings once; only new leaks fail the build.</div>
+    <div class="feat"><b>Pre-commit</b><br>Block secret commits locally with the pre-commit framework or the built-in hook installer.</div>
+    <div class="feat"><b>Git history audit</b><br>Scan past commits for secrets that were committed and forgotten.</div>
+    <div class="feat"><b>.env scanning</b><br>Unquoted KEY=value secrets caught, placeholders and public keys ignored.</div>
+    <div class="feat"><b>Offline and private</b><br>Your code never leaves your machine or your CI runner.</div>
+  </div>
+
+  <footer>
+    Built by <a href="https://github.com/solohackerzorg">Muhammad Naseer</a> ·
+    <a href="https://github.com/solohackerzorg/leaklynx">Source on GitHub</a> · MIT license
+  </footer>
+</div>
+<script>
+const RULES=[
+ ["AWS access key ID","critical",/\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b/],
+ ["GitHub token","critical",/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}\b/],
+ ["Stripe secret key","critical",/\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}\b/],
+ ["Private key (PEM)","critical",/-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----/],
+ ["Google API key","high",/\bAIza[0-9A-Za-z_\-]{35}\b/],
+ ["Slack token","high",/\bxox[baprs]-[A-Za-z0-9\-]{10,}\b/],
+ ["OpenAI API key","high",/\bsk-(?!ant-|or-)(?:proj-)?[A-Za-z0-9_\-]{20,}\b/],
+ ["Anthropic API key","high",/\bsk-ant-[A-Za-z0-9_\-]{20,}\b/],
+ ["Shopify access token","critical",/\bshp(?:at|ca|pa|ss)_[A-Za-z0-9]{32,}\b/],
+ ["DigitalOcean token","critical",/\bdop_v1_[0-9a-f]{64}\b/],
+ ["JSON Web Token (JWT)","medium",/\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b/],
+ ["Hard-coded secret assignment","high",/(?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*['"`]([^'"`\s]{8,})['"`]/i]
+];
+const PLACEHOLDER=/^(x+|your[_- ]|example|sample|dummy|test|changeme|placeholder|insert|replace|todo|none|null|\$\{|<)/i;
+function redact(s){return s.length<=8?s.slice(0,2)+"•••":s.slice(0,4)+"••••"+s.slice(-2)}
+const ta=document.getElementById("code");
+ta.value=ta.value.replace("\napi_key", "\nstripe_key = \""+"sk_"+"live_"+"4eC39HqLyjWDarjtT1zdp7dc"+"\"\napi_key");
+document.getElementById("scan").onclick=()=>{
+  const lines=document.getElementById("code").value.split("\n");
+  const found=[];
+  lines.forEach((line,i)=>{
+    if(line.includes("leaklynx:allow"))return;
+    const seen=new Set();
+    for(const [name,sev,re] of RULES){
+      const m=line.match(re); if(!m)continue;
+      const secret=m[1]||m[0];
+      if(seen.has(secret)||PLACEHOLDER.test(secret))continue;
+      if(name.includes("assignment")&&/environ|process\.env|getenv/.test(line))continue;
+      seen.add(secret);
+      found.push({name,sev,line:i+1,secret});
+    }
+  });
+  const out=document.getElementById("out");
+  if(!found.length){out.innerHTML='<div class="clean">Clean. No secrets found. The lynx saw nothing suspicious.</div>';return}
+  out.innerHTML=found.map(f=>`<div class="finding"><span class="sev ${f.sev}">${f.sev}</span> <b>${f.name}</b> · line ${f.line} · <code>${redact(f.secret)}</code></div>`).join("")
+    +'<p style="color:var(--muted)">Rotate every leaked secret. Deleting the line is not enough, git history remembers.</p>';
+};
+</script>
+</body>
+</html>

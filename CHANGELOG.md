@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.0.0
+
+### Added
+
+- **Secret Leak Guard GitHub Action** (`action.yml`): one-step CI gate
+  with pull request annotations, step summary, SARIF upload to GitHub
+  code scanning, baseline and exclude inputs, and a findings-count
+  output.
+- **pre-commit framework hooks** (`.pre-commit-hooks.yaml`): `leaklynx`
+  for staged files and `leaklynx-staged` for the staged diff.
+- 10 new provider rules: Shopify, Square, DigitalOcean, Linear, age
+  secret keys, HashiCorp Vault, Doppler, Supabase, Cloudflare and
+  OpenRouter. 38 checks in total.
+- `--annotations` prints redacted GitHub Actions workflow commands.
+- `--github-summary` appends a redacted Markdown table to
+  `$GITHUB_STEP_SUMMARY`.
+- `--entropy-threshold` tunes high-entropy sensitivity.
+- `--list-rules` lists every detection check.
+- Browser demo in `docs/`, new logo, favicon and social preview.
+
+### Fixed
+
+- OpenRouter keys (`sk-or-v1-...`) are no longer mislabelled as
+  OpenAI keys.
+
 ## 1.1.0
 
 ### Added

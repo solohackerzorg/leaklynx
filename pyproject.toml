@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leaklynx"
-version = "1.1.0"
-description = "LeakLynx: open source secrets scanner CLI that finds leaked API keys, tokens, passwords and private keys in code, staged changes and git history before they reach GitHub"
+version = "2.0.0"
+description = "LeakLynx Secret Leak Guard: open source secret scanner for GitHub Actions, pre-commit and CLI that finds leaked API keys, tokens, passwords and private keys with SARIF, baseline and entropy detection"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -13,7 +13,7 @@ authors = [{ name = "Muhammad Naseer" }]
 keywords = [
   "secrets-scanner", "secret-scanning", "api-key-scanner", "leaked-api-keys",
   "credential-leak", "password-scanner", "private-key-scanner",
-  "github-security", "git-secrets", "git-history", "devsecops",
+  "github-security", "github-action", "git-secrets", "git-history", "devsecops",
   "security-tools", "bug-bounty", "pre-commit", "sarif", "cli", "python",
 ]
 classifiers = [

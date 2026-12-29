@@ -340,3 +340,76 @@ def test_hook_install_respects_core_hooks_path():
     hook = install_pre_commit_hook(str(root))
     assert hook == hooks / "pre-commit"
     assert hook.is_file()
+
+
+# --- v2.0.0 Secret Leak Guard additions (fake fixtures only) ---
+
+def test_new_provider_rules_detected():
+    cases = {
+        "shopify-token": 't = "shpat_' + "a1B2" * 8 + '"',
+        "digitalocean-token": 't = "dop_v1_' + "0123456789abcdef" * 4 + '"',
+        "linear-key": 't = "lin_api_' + "A" * 40 + '"',
+        "vault-token": 't = "hvs.' + "Ab3dEf6h" * 3 + '"',
+        "doppler-token": 't = "dp.st.' + "Ab3dEf6h" * 3 + '"',
+        "supabase-key": 't = "sbp_' + "0123456789abcdef" * 2 + "01234567" + '"',
+        "openrouter-key": 't = "sk-or-v1-' + "0123456789abcdef" * 4 + '"',
+        "square-token": 't = "sq0atp-' + "Ab3dEf6h" * 3 + '"',
+    }
+    for rule_id, line in cases.items():
+        assert rule_id in rules(line), rule_id
+
+
+def test_openrouter_not_mislabelled_openai():
+    line = 't = "sk-or-v1-' + "0123456789abcdef" * 4 + '"'
+    assert "openai-key" not in rules(line)
+
+
+def test_age_secret_key_detected():
+    line = 'k = "AGE-SECRET-KEY-1' + "Q" * 58 + '"'
+    assert "age-secret-key" in rules(line)
+
+
+def test_cloudflare_token_needs_context():
+    value = "A" * 40
+    assert "cloudflare-token" in rules(f'cloudflare_token = "{value}"')
+    assert "cloudflare-token" not in rules(f'other = "{value}"')
+
+
+def test_entropy_threshold_tunable():
+    line = 'x = "a8F3kL9mQ2xZ7pR4wT6y"'
+    strict = {f.rule_id for f in scan_line(line, "a.py", 1,
+                                           entropy_threshold=7.9)}
+    assert "high-entropy" not in strict
+
+
+def test_github_annotations_redacted_and_escaped():
+    from leaklynx.report import github_annotations
+    from leaklynx.scanner import Finding, ScanResult
+    result = ScanResult(findings=[Finding(
+        rule_id="aws-access-key", rule_name="AWS access key ID",
+        severity="critical", file="weird,name:1.py", line=3,
+        secret=FAKE_AWS, description="AWS access key ID.")])
+    out = github_annotations(result)
+    assert out.startswith("::error file=weird%2Cname%3A1.py,line=3,")
+    assert FAKE_AWS not in out
+
+
+def test_markdown_summary_redacted():
+    from leaklynx.report import markdown_summary
+    from leaklynx.scanner import Finding, ScanResult
+    result = ScanResult(files_scanned=2, findings=[Finding(
+        rule_id="aws-access-key", rule_name="AWS access key ID",
+        severity="critical", file="a|b.py", line=1,
+        secret=FAKE_AWS, description="AWS access key ID.")])
+    out = markdown_summary(result)
+    assert "Secret Leak Guard" in out and FAKE_AWS not in out
+    assert "a\\|b.py" in out
+
+
+def test_action_and_precommit_files_exist():
+    root = Path(__file__).resolve().parents[1]
+    action = (root / "action.yml").read_text()
+    assert "Secret Leak Guard" in action
+    assert "upload-sarif" in action and "findings-count" in action
+    hooks = (root / ".pre-commit-hooks.yaml").read_text()
+    assert "id: leaklynx" in hooks and "id: leaklynx-staged" in hooks
