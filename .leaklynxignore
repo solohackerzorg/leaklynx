@@ -1,0 +1,3 @@
+# Test fixtures and examples contain fake secrets on purpose.
+tests/
+examples/
