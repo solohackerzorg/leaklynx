@@ -12,7 +12,7 @@ One hard-coded AWS key pushed to a public repository can be found by bots within
 ```powershell
 leaklynx .                # scan the current project
 leaklynx --staged         # scan staged changes (pre-commit mode)
-leaklynx --git-history    # scan every secret ever committed
+leaklynx --git-history    # scan secrets in past commits (500 by default)
 leaklynx --install-hook   # block secret commits automatically
 ```
 
@@ -22,8 +22,9 @@ Developers leak credentials by accident every day: an API key pasted for a quick
 
 ## Features
 
-- **25+ detection rules** for real credential formats: AWS access and secret keys, Google API keys and service-account JSON, GitHub and GitLab tokens, Slack tokens and webhooks, Stripe keys, OpenAI and Anthropic API keys, SendGrid, Twilio, npm and PyPI tokens, Telegram bot tokens, Discord webhooks, JWTs, Azure storage connection strings, Heroku keys, PEM private keys, database URLs with passwords, URLs with embedded credentials and hard-coded Bearer tokens.
-- **Generic secret detection** for `api_key = "..."`, `password = "..."`, `client_secret = "..."` style assignments, with placeholder filtering so `your_api_key_here` and `changeme` do not cry wolf.
+- **26 detection rules** for real credential formats: AWS access and secret keys, Google API keys and service-account JSON, GitHub and GitLab tokens, Slack tokens and webhooks, Stripe keys, OpenAI and Anthropic API keys, SendGrid, Twilio, npm and PyPI tokens, Telegram bot tokens, Discord webhooks, JWTs, Azure storage connection strings, Heroku keys, PEM private keys, database URLs with passwords, URLs with embedded credentials and hard-coded Bearer tokens.
+- **Generic secret detection** for `api_key = "..."`, `password = "..."`, `client_secret = "..."` style assignments, including quoted keys in JSON and dict literals (`{"password": "..."}`), with placeholder filtering so `your_api_key_here` and `changeme` do not cry wolf.
+- **`.env` file scanning:** unquoted `KEY=value` secrets in `.env`, `.env.production` and `*.env` files are caught too, while placeholders, `${VAR}` references and public keys such as `NEXT_PUBLIC_...` are ignored.
 - **High-entropy detection** using Shannon entropy to catch random-looking secrets that match no known format, while skipping plain hashes and checksums.
 - **Three scan modes:** files and folders, staged git changes for pre-commit checks, and full git history to audit secrets committed in the past.
 - **Pre-commit hook installer:** `leaklynx --install-hook` blocks any commit that contains a high or critical secret.
@@ -31,7 +32,7 @@ Developers leak credentials by accident every day: an API key pasted for a quick
 - **Reports for humans and machines:** colourful terminal output with severity pills, plus JSON, CSV and SARIF (GitHub code scanning) export.
 - **Redacted by default:** findings show `AKIA••••LE`, not the full credential, so reports are safe to share in issues and CI logs.
 - **Severity levels and exit codes:** critical, high, medium and low findings, `--min-severity` filtering and `--fail-on` control for CI gates.
-- **False-positive controls:** `.leaklynxignore` file, `--exclude` globs, inline `# leaklynx:allow` comments, binary and vendor folder skipping.
+- **False-positive controls:** `.leaklynxignore` file, `--exclude` globs, inline `# leaklynx:allow` comments, binary and vendor folder skipping. Symlinked files inside a scanned tree are not followed, and a path that does not exist fails with an error instead of reporting clean.
 - **Zero dependencies, pure Python 3.10+.** Runs on Windows (PowerShell and cmd), macOS and Linux. Colour output auto-disables when piped or with `--no-color`.
 - **Interactive menu** when run without arguments, plus a gradient banner by Muhammad Naseer.
 
@@ -103,7 +104,7 @@ leaklynx . --format json --output report.json
 
 ## How it works
 
-LeakLynx walks your project, skipping `.git`, `node_modules`, virtual environments, build output and binary files. Every text line is checked against format-specific rules first (an AWS key looks like `AKIA...`, a GitHub token like `ghp_...`, a Stripe live key like `sk_live_...`), then against generic assignment patterns, then for high-entropy quoted strings. Placeholder values, environment-variable references such as `os.environ["API_KEY"]`, and lines marked `# leaklynx:allow` are ignored. Staged and history modes parse `git diff` and `git log -p` output, so only added lines are checked and each unique secret is reported once.
+LeakLynx walks your project, skipping `.git`, `node_modules`, virtual environments, build output and binary files. Every text line is checked against format-specific rules first (an AWS key looks like `AKIA...`, a GitHub token like `ghp_...`, a Stripe live key like `sk_live_...`), then against generic assignment patterns, then for high-entropy quoted strings. Placeholder values, environment-variable references such as `os.environ["API_KEY"]`, and lines marked `# leaklynx:allow` are ignored. In `.env` files, unquoted `KEY=value` pairs with secret-looking names are checked as well. Staged and history modes parse `git diff` and `git log -p` output, so only added lines are checked and each unique secret is reported once.
 
 ## LeakLynx vs gitleaks vs trufflehog
 
@@ -121,7 +122,7 @@ Gitleaks and trufflehog are excellent, mature scanners written in Go. LeakLynx i
 
 ### How do I check if my GitHub repository contains leaked API keys?
 
-Clone the repository, run `leaklynx .` for the current code and `leaklynx --git-history` for every past commit. LeakLynx reports the file, line number, severity and a redacted preview of each credential it finds.
+Clone the repository, run `leaklynx .` for the current code and `leaklynx --git-history` for past commits (the latest 500 by default; raise it with `--max-commits`). LeakLynx reports the file, line number, severity and a redacted preview of each credential it finds.
 
 ### I committed a secret to GitHub. What should I do?
 
@@ -158,7 +159,6 @@ Detection rules live in `leaklynx/patterns.py`; adding a new provider format is 
 ## Roadmap
 
 - More provider rules (Shopify, Square, DigitalOcean, Cloudflare)
-- `.env` file risk scoring
 - GitHub Action wrapper for one-line CI setup
 - Optional verified-live checks for providers that support safe validation
 

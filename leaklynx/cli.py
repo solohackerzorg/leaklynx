@@ -62,7 +62,10 @@ def _interactive() -> list[str] | None:
     except EOFError:
         return ["."]
     if choice == "2":
-        return [input("  Path: ").strip() or "."]
+        try:
+            return [input("  Path: ").strip() or "."]
+        except EOFError:
+            return ["."]
     if choice == "3":
         return ["--staged"]
     if choice == "4":
@@ -72,16 +75,30 @@ def _interactive() -> list[str] | None:
 
 def main(argv: list[str] | None = None) -> int:
     enable_windows_ansi()
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.max_size <= 0:
+        parser.error("--max-size must be greater than 0")
+    if args.max_commits < 1:
+        parser.error("--max-commits must be at least 1")
     color = colors_enabled(args.no_color) and args.format == "text" and not args.output
 
     if not args.quiet and args.format == "text":
         print(banner(color))
         print()
 
+    repo = "."
+    if args.staged or args.git_history or args.install_hook:
+        if len(args.paths) > 1:
+            print("❌ Give at most one repository path with "
+                  "--staged/--git-history/--install-hook", file=sys.stderr)
+            return 2
+        if args.paths:
+            repo = args.paths[0]
+
     if args.install_hook:
         try:
-            hook = install_pre_commit_hook()
+            hook = install_pre_commit_hook(repo)
         except RuntimeError as exc:
             print(f"❌ {exc}", file=sys.stderr)
             return 2
@@ -105,14 +122,15 @@ def main(argv: list[str] | None = None) -> int:
     entropy = not args.no_entropy
     try:
         if args.staged:
-            result = scan_staged(entropy=entropy)
+            result = scan_staged(cwd=repo, entropy=entropy)
         elif args.git_history:
-            result = scan_git_history(entropy=entropy, max_commits=args.max_commits)
+            result = scan_git_history(cwd=repo, entropy=entropy,
+                                      max_commits=args.max_commits)
         else:
             result = scan_paths(paths, excludes=args.exclude,
                                 max_size=int(args.max_size * 1_000_000),
                                 entropy=entropy)
-    except RuntimeError as exc:
+    except (RuntimeError, OSError) as exc:
         print(f"❌ {exc}", file=sys.stderr)
         return 2
 
@@ -122,14 +140,23 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.write_baseline:
         data = {"fingerprints": sorted({f.fingerprint for f in result.findings})}
-        Path(args.write_baseline).write_text(json.dumps(data, indent=2))
+        try:
+            Path(args.write_baseline).write_text(json.dumps(data, indent=2))
+        except OSError as exc:
+            print(f"❌ Cannot write baseline: {exc}", file=sys.stderr)
+            return 2
         print(f"✅ Baseline written: {args.write_baseline} "
               f"({len(data['fingerprints'])} fingerprints, no secrets stored)")
         return 0
 
     if args.baseline:
         try:
-            known = set(json.loads(Path(args.baseline).read_text()).get("fingerprints", []))
+            payload = json.loads(Path(args.baseline).read_text())
+            if not isinstance(payload, dict) or not isinstance(
+                    payload.get("fingerprints", []), list):
+                raise ValueError("expected a JSON object with a "
+                                 "'fingerprints' list")
+            known = {str(fp) for fp in payload.get("fingerprints", [])}
         except (OSError, ValueError) as exc:
             print(f"❌ Cannot read baseline: {exc}", file=sys.stderr)
             return 2
@@ -148,7 +175,11 @@ def main(argv: list[str] | None = None) -> int:
         report = text_report(result, color=color, show_secret=args.show_secrets)
 
     if args.output:
-        Path(args.output).write_text(report, encoding="utf-8")
+        try:
+            Path(args.output).write_text(report, encoding="utf-8")
+        except OSError as exc:
+            print(f"❌ Cannot write report: {exc}", file=sys.stderr)
+            return 2
         print(f"📄 Report written: {args.output} ({len(result.findings)} findings)")
     else:
         print(report)

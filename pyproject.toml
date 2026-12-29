@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leaklynx"
-version = "1.0.0"
+version = "1.1.0"
 description = "LeakLynx: open source secrets scanner CLI that finds leaked API keys, tokens, passwords and private keys in code, staged changes and git history before they reach GitHub"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -169,3 +169,174 @@ def test_baseline_roundtrip(tmp_path=None):
                            "--baseline", str(baseline), "--no-color"],
                           capture_output=True, text=True, env=env)
     assert proc.returncode == 0
+
+
+# --- v1.1.0 regression tests (all values are fake fixtures) ---
+
+def test_anthropic_key_not_mislabelled_as_openai():
+    line = 'k = "sk-ant-api03-' + "A1b2C3d4E5f6G7h8I9j0K1l2" + '"'
+    assert rules(line) == {"anthropic-key"}
+
+
+def test_openai_key_still_detected():
+    assert "openai-key" in rules('k = "sk-proj-' + "A1b2C3d4E5f6G7h8I9j0K1l2" + '"')
+
+
+def test_encrypted_and_pgp_private_keys_detected():
+    assert "private-key" in rules("-----BEGIN ENCRYPTED PRIVATE KEY-----")
+    assert "private-key" in rules("-----BEGIN PGP PRIVATE KEY BLOCK-----")
+    assert "private-key" in rules("-----BEGIN OPENSSH PRIVATE KEY-----")
+
+
+def test_quoted_key_assignments_detected():
+    # JSON and Python/JS dict literals quote the key name.
+    assert "generic-assignment" in rules('{"password": "Sup3rSecret99x"}')
+    assert "generic-assignment" in rules("{'api_key': 'a8F3kL9mQ2xZ7pR4'}")
+    assert "generic-assignment" in rules('{"client_secret": "a8F3kL9mQ2xZ7pR4"}')
+
+
+def test_bearer_token_unquoted_header_detected():
+    assert "bearer-token" in rules(
+        "Authorization: Bearer abcDEF1234567890xyzXYZ")
+    assert "bearer-token" in rules(
+        '{"Authorization": "Bearer abcDEF1234567890xyzXYZ"}')
+
+
+def test_snippet_never_leaks_second_secret_on_line():
+    line = f'a = "{FAKE_AWS}"  b = "{FAKE_GH}"'
+    found = scan_line(line, "app.py", 1)
+    assert len(found) == 2
+    for f in found:
+        assert FAKE_AWS not in f.snippet
+        assert FAKE_GH not in f.snippet
+    report = text_report(ScanResult(findings=found, files_scanned=1,
+                                     lines_scanned=1), color=False)
+    assert FAKE_AWS not in report
+    assert FAKE_GH not in report
+
+
+def test_env_file_unquoted_secrets_detected():
+    assert "env-secret" in {f.rule_id for f in scan_line(
+        "API_KEY=a8F3kL9mQ2xZ7pR4vN6", ".env", 1)}
+    assert "env-secret" in {f.rule_id for f in scan_line(
+        "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "config/.env.production", 1)}
+    assert "env-secret" in {f.rule_id for f in scan_line(
+        "export DATABASE_PASSWORD=Sup3rSecret99x", "app.env", 1)}
+
+
+def test_env_file_placeholders_and_references_ignored():
+    for line in ("API_KEY=your_api_key_here",
+                 "API_KEY=${API_KEY_FROM_VAULT}",
+                 "API_KEY=$OTHER_VAR",
+                 "NEXT_PUBLIC_API_KEY=a8F3kL9mQ2xZ7pR4vN6",
+                 "AUTH_URL=https://example.com/login",
+                 "DEBUG=true",
+                 "PORT=8080"):
+        assert scan_line(line, ".env", 1) == [], line
+
+
+def test_env_known_format_not_double_reported():
+    found = scan_line(f"AWS_ACCESS_KEY_ID={FAKE_AWS}", ".env", 1)
+    assert [f.rule_id for f in found] == ["aws-access-key"]
+
+
+def test_nonexistent_path_fails_loudly():
+    import pytest
+    with pytest.raises(FileNotFoundError):
+        scan_paths(["/nonexistent-leaklynx-path-xyz"])
+    from leaklynx.cli import main
+    assert main(["/nonexistent-leaklynx-path-xyz", "-q", "--no-color"]) == 2
+
+
+def test_overlapping_paths_scanned_once():
+    import tempfile
+    root = Path(tempfile.mkdtemp())
+    (root / "app.py").write_text(f'key = "{FAKE_AWS}"\n')
+    result = scan_paths([str(root), str(root / "app.py"), str(root)])
+    assert result.files_scanned == 1
+    assert len(result.findings) == 1
+
+
+def test_symlinked_file_inside_tree_not_followed():
+    import os
+    import tempfile
+    outside = Path(tempfile.mkdtemp()) / "outside.py"
+    outside.write_text(f'key = "{FAKE_AWS}"\n')
+    root = Path(tempfile.mkdtemp())
+    try:
+        os.symlink(outside, root / "link.py")
+    except OSError:
+        return  # platform without symlink permission
+    assert scan_paths([str(root)]).findings == []
+    # Naming the file explicitly still scans it: the user chose it.
+    assert len(scan_paths([str(root / "link.py")]).findings) == 1
+
+
+def test_exclude_applies_to_explicit_file():
+    import tempfile
+    root = Path(tempfile.mkdtemp())
+    target = root / "app.py"
+    target.write_text(f'key = "{FAKE_AWS}"\n')
+    assert scan_paths([str(target)], excludes=["app.py"]).findings == []
+
+
+def test_malformed_baseline_is_clean_error():
+    import tempfile
+    from leaklynx.cli import main
+    root = Path(tempfile.mkdtemp())
+    (root / "app.py").write_text("print('hi')\n")
+    bad = root / "bad.json"
+    bad.write_text('["not", "a", "dict"]')
+    assert main([str(root), "--baseline", str(bad), "-q", "--no-color"]) == 2
+
+
+def test_invalid_numeric_options_rejected():
+    import pytest
+    from leaklynx.cli import main
+    with pytest.raises(SystemExit):
+        main([".", "--max-size", "-1"])
+    with pytest.raises(SystemExit):
+        main([".", "--max-commits", "0", "--git-history"])
+
+
+def test_csv_formula_injection_neutralised():
+    found = scan_line(f'key = "{FAKE_AWS}"', "=cmd|' /C calc'!A0.py", 1)
+    row = csv_report(ScanResult(findings=found)).splitlines()[1]
+    assert "'=cmd" in row
+
+
+def test_terminal_escapes_stripped_from_snippet_and_report():
+    found = scan_line(f'key = "{FAKE_AWS}"  # \x1b[31mSPOOF', "a\x1b.py", 1)
+    assert all("\x1b" not in f.snippet for f in found)
+    report = text_report(ScanResult(findings=found), color=False)
+    assert "\x1b" not in report
+
+
+def test_diff_added_line_starting_with_plus_plus_scanned():
+    from leaklynx.scanner import _scan_diff
+    diff = (
+        "diff --git a/app.py b/app.py\n"
+        "--- a/app.py\n"
+        "+++ b/app.py\n"
+        "@@ -0,0 +1 @@\n"
+        f'++key = "{FAKE_AWS}"\n'
+    )
+    result = _scan_diff(diff, "staged")
+    assert [f.rule_id for f in result.findings] == ["aws-access-key"]
+    assert result.findings[0].line == 1
+
+
+def test_hook_install_respects_core_hooks_path():
+    import tempfile
+    from leaklynx.scanner import _git, install_pre_commit_hook
+    root = Path(tempfile.mkdtemp())
+    _git(["init", "-q"], str(root))
+    hooks = root / "custom-hooks"
+    _git(["config", "core.hooksPath", str(hooks)], str(root))
+    if _git(["rev-parse", "--git-path", "hooks"], str(root)).strip() != str(hooks):
+        import pytest
+        pytest.skip("git hooksPath is overridden by this environment")
+    hook = install_pre_commit_hook(str(root))
+    assert hook == hooks / "pre-commit"
+    assert hook.is_file()

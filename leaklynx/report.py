@@ -7,7 +7,7 @@ import json
 from collections import Counter
 
 from . import __version__
-from .scanner import SEVERITY_ORDER
+from .scanner import SEVERITY_ORDER, sanitize_text
 from .style import COLORS, fg, gradient, pill
 
 
@@ -28,10 +28,10 @@ def text_report(result, color: bool = True, show_secret: bool = False) -> str:
         secret = f.secret if show_secret else f.redacted
         lines.append(f"{bar} {pill(f.severity, color)} "
                      f"{fg(COLORS['accent'], f.rule_name, color, bold=True)}")
-        lines.append(f"{bar}   📄 {f.file}:{f.line}   🔑 {secret}   [{f.source}]")
+        lines.append(f"{bar}   📄 {sanitize_text(f.file)}:{f.line}   🔑 {secret}   [{f.source}]")
         lines.append(f"{bar}   {fg(COLORS['muted'], f.description, color)}")
         if f.snippet:
-            lines.append(f"{bar}   {fg(COLORS['muted'], f.snippet, color)}")
+            lines.append(f"{bar}   {fg(COLORS['muted'], sanitize_text(f.snippet), color)}")
         lines.append("")
     counts = summary_counts(findings)
     width = 58
@@ -65,15 +65,25 @@ def json_report(result, show_secret: bool = False) -> str:
     return json.dumps(payload, indent=2)
 
 
+def _csv_cell(value):
+    # Neutralise spreadsheet formula injection: a scanned file name or
+    # value starting with =, +, - or @ must not execute when the CSV
+    # report is opened in Excel or Sheets.
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 def csv_report(result, show_secret: bool = False) -> str:
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["severity", "rule", "name", "file", "line", "secret",
                      "fingerprint", "source", "description"])
     for f in result.findings:
-        writer.writerow([f.severity, f.rule_id, f.rule_name, f.file, f.line,
-                         f.secret if show_secret else f.redacted,
-                         f.fingerprint, f.source, f.description])
+        writer.writerow([_csv_cell(cell) for cell in (
+            f.severity, f.rule_id, f.rule_name, f.file, f.line,
+            f.secret if show_secret else f.redacted,
+            f.fingerprint, f.source, f.description)])
     return buf.getvalue()
 
 

@@ -22,13 +22,13 @@ def _r(pattern: str) -> re.Pattern:
 
 RULES: list[Rule] = [
     Rule("private-key", "Private key (PEM)", "critical",
-         _r(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"),
+         _r(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----"),
          "A PEM private key block is committed in plain text."),
     Rule("aws-access-key", "AWS access key ID", "critical",
          _r(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b"),
          "AWS access key ID. Pair it with a secret key and the account is open."),
     Rule("aws-secret", "AWS secret access key", "critical",
-         _r(r"(?i)aws[_\- ]?secret[_\- ]?(?:access[_\- ]?)?key\s*[:=]\s*['\"]([A-Za-z0-9/+=]{40})['\"]"),
+         _r(r"(?i)['\"]?aws[_\- ]?secret[_\- ]?(?:access[_\- ]?)?key['\"]?\s*[:=]\s*['\"]([A-Za-z0-9/+=]{40})['\"]"),
          "AWS secret access key assigned in code.", secret_group=1),
     Rule("gcp-service-account", "Google service account key", "critical",
          _r(r'"type"\s*:\s*"service_account"'),
@@ -55,7 +55,7 @@ RULES: list[Rule] = [
          _r(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}\b"),
          "Stripe secret/restricted key. Live keys move real money."),
     Rule("openai-key", "OpenAI API key", "high",
-         _r(r"\bsk-(?:proj-)?[A-Za-z0-9_\-]{20,}\b"),
+         _r(r"\bsk-(?!ant-)(?:proj-)?[A-Za-z0-9_\-]{20,}\b"),
          "OpenAI API key; leaked keys get drained for credits."),
     Rule("anthropic-key", "Anthropic API key", "high",
          _r(r"\bsk-ant-[A-Za-z0-9_\-]{20,}\b"),
@@ -88,7 +88,7 @@ RULES: list[Rule] = [
          _r(r"https?://[^\s:'\"/@]+:([^\s'\"/@]{3,})@[^\s'\"]+"),
          "HTTP URL with a password in it.", secret_group=1),
     Rule("bearer-token", "Hard-coded Bearer token", "high",
-         _r(r"(?i)authorization\s*[:=]\s*['\"]Bearer\s+([A-Za-z0-9._\-]{16,})['\"]"),
+         _r(r"(?i)['\"]?authorization['\"]?\s*[:=]\s*['\"]?Bearer\s+([A-Za-z0-9._\-]{16,})"),
          "Hard-coded Authorization Bearer token.", secret_group=1),
     Rule("azure-storage", "Azure storage connection string", "critical",
          _r(r"(?i)DefaultEndpointsProtocol=https;AccountName=[^;]+;AccountKey=([A-Za-z0-9+/=]{40,})"),
@@ -97,7 +97,7 @@ RULES: list[Rule] = [
          _r(r"(?i)heroku[^\n]{0,30}['\"]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})['\"]"),
          "Heroku API key (UUID format near the word heroku).", secret_group=1),
     Rule("generic-assignment", "Hard-coded secret assignment", "high",
-         _r(r"(?i)\b(?:api[_\-]?key|apikey|secret[_\-]?key|client[_\-]?secret|access[_\-]?token|auth[_\-]?token|private[_\-]?token|password|passwd|pwd)\b\s*[:=]\s*['\"]([^'\"\s]{8,})['\"]"),
+         _r(r"(?i)['\"`]?\b(?:api[_\-]?key|apikey|secret[_\-]?key|client[_\-]?secret|access[_\-]?token|access[_\-]?key|auth[_\-]?token|private[_\-]?token|private[_\-]?key|encryption[_\-]?key|signing[_\-]?key|secret|token|password|passwd|pwd)\b['\"`]?\s*[:=]\s*['\"`]([^'\"`\s]{8,})['\"`]"),
          "A secret-looking variable assigned a literal value.", secret_group=1),
 ]
 
