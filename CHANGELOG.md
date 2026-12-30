@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Browser demo Scan button did nothing: an invalid JavaScript regex
+  range (`your[_- ]`) broke the whole demo script. Fixed the pattern,
+  added a visible error state, and added a Node-based regression test
+  that clicks Scan and checks the findings output.
+
 ## 2.0.0
 
 ### Added

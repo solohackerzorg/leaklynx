@@ -48,8 +48,8 @@ a{color:var(--cyan)}footer{text-align:center;color:var(--muted);margin-top:36px;
     <textarea id="code">AWS_KEY = "AKIAIOSFODNN7EXAMPLE"
 api_key = os.environ["API_KEY"]
 password = "your_password_here"</textarea>
-    <button id="scan">Scan with LeakLynx</button>
-    <div id="out" style="margin-top:16px"></div>
+    <button id="scan" type="button">Scan with LeakLynx</button>
+    <div id="out" style="margin-top:16px" aria-live="polite"></div>
   </div>
 
   <div class="card">
@@ -99,11 +99,12 @@ const RULES=[
  ["JSON Web Token (JWT)","medium",/\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b/],
  ["Hard-coded secret assignment","high",/(?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*['"`]([^'"`\s]{8,})['"`]/i]
 ];
-const PLACEHOLDER=/^(x+|your[_- ]|example|sample|dummy|test|changeme|placeholder|insert|replace|todo|none|null|\$\{|<)/i;
+const PLACEHOLDER=/^(x+|your[-_ ]|example|sample|dummy|test|changeme|placeholder|insert|replace|todo|none|null|\$\{|<)/i;
 function redact(s){return s.length<=8?s.slice(0,2)+"•••":s.slice(0,4)+"••••"+s.slice(-2)}
 const ta=document.getElementById("code");
 ta.value=ta.value.replace("\napi_key", "\nstripe_key = \""+"sk_"+"live_"+"4eC39HqLyjWDarjtT1zdp7dc"+"\"\napi_key");
-document.getElementById("scan").onclick=()=>{
+document.getElementById("scan").addEventListener("click",()=>{
+ try{
   const lines=document.getElementById("code").value.split("\n");
   const found=[];
   lines.forEach((line,i)=>{
@@ -122,7 +123,10 @@ document.getElementById("scan").onclick=()=>{
   if(!found.length){out.innerHTML='<div class="clean">Clean. No secrets found. The lynx saw nothing suspicious.</div>';return}
   out.innerHTML=found.map(f=>`<div class="finding"><span class="sev ${f.sev}">${f.sev}</span> <b>${f.name}</b> · line ${f.line} · <code>${redact(f.secret)}</code></div>`).join("")
     +'<p style="color:var(--muted)">Rotate every leaked secret. Deleting the line is not enough, git history remembers.</p>';
-};
+ }catch(err){
+  document.getElementById("out").innerHTML='<div class="finding">Scan failed in this browser. Please reload the page and try again.</div>';
+ }
+});
 </script>
 </body>
 </html>
