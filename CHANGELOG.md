@@ -28,6 +28,9 @@
 - Browser demo reports every secret on a line (not just the first per
   rule), HTML-escapes finding output, and states it runs a subset of
   the checks.
+- Demo regression test builds its fake AWS sample keys from split
+  parts, so GitHub secret scanning no longer flags the test fixture
+  as an exposed temporary access key.
 
 ### Fixed
 

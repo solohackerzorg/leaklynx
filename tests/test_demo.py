@@ -19,8 +19,10 @@ const fs = require('fs');
 const html = fs.readFileSync(process.argv[1], 'utf8');
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 let handler;
+const fakeAws = 'AKIA' + 'IOSFODNN7EXAMPLE';
+const fakeAwsTemp = 'ASIA' + 'IOSFODNN7EXAMPLE';
 const els = {
-  code: {value: 'AWS_KEY = "AKIAIOSFODNN7EXAMPLE"\n' +
+  code: {value: 'AWS_KEY = "' + fakeAws + '"\n' +
                 'api_key = os.environ["API_KEY"]\n' +
                 'password = "your_password_here"'},
   scan: {addEventListener: (event, fn) => { handler = fn; }},
@@ -41,7 +43,7 @@ handler();
 if (!els.out.innerHTML.includes('Clean')) {
   throw new Error('clean case failed: ' + els.out.innerHTML);
 }
-els.code.value = 'a = "AKIAIOSFODNN7EXAMPLE" b = "ASIAIOSFODNN7EXAMPLE"';
+els.code.value = 'a = "' + fakeAws + '" b = "' + fakeAwsTemp + '"';
 handler();
 const awsCount = (els.out.innerHTML.match(/AWS access key ID/g) || []).length;
 if (awsCount !== 2) {
