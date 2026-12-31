@@ -84,41 +84,47 @@ runs:
         LL_ANNOTATIONS: ${{ inputs.annotations }}
       run: |
         set +e
-        args=("$LL_PATH" --no-color --quiet
+        # base_args is reused for the JSON and SARIF runs below, so it
+        # must not carry the summary or annotation flags: those are
+        # human-run side effects and would repeat three times.
+        base_args=("$LL_PATH" --no-color --quiet
               --fail-on "$LL_FAIL_ON"
               --min-severity "$LL_MIN_SEVERITY"
-              --entropy-threshold "$LL_ENTROPY_THRESHOLD"
-              --github-summary)
-        if [ "$LL_ENTROPY" != "true" ]; then
-          args+=(--no-entropy)
+              --entropy-threshold "$LL_ENTROPY_THRESHOLD")
+        entropy_lower="$(printf '%s' "$LL_ENTROPY" | tr '[:upper:]' '[:lower:]')"
+        if [ "$entropy_lower" = "false" ] || [ "$entropy_lower" = "no" ] || [ "$entropy_lower" = "0" ]; then
+          base_args+=(--no-entropy)
         fi
         if [ -n "$LL_BASELINE" ]; then
-          args+=(--baseline "$LL_BASELINE")
+          base_args+=(--baseline "$LL_BASELINE")
         fi
-        if [ "$LL_ANNOTATIONS" = "true" ]; then
-          args+=(--annotations)
+        human_args=("${base_args[@]}" --github-summary)
+        annotations_lower="$(printf '%s' "$LL_ANNOTATIONS" | tr '[:upper:]' '[:lower:]')"
+        if [ "$annotations_lower" = "true" ]; then
+          human_args+=(--annotations)
         fi
         IFS=',' read -ra globs <<< "$LL_EXCLUDE"
         for glob in "${globs[@]}"; do
-          glob="$(echo "$glob" | xargs)"
+          glob="$(printf '%s' "$glob" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
           if [ -n "$glob" ]; then
-            args+=(--exclude "$glob")
+            base_args+=(--exclude "$glob")
+            human_args+=(--exclude "$glob")
           fi
         done
 
         # Human-readable report plus annotations in the log.
-        PYTHONPATH="$GITHUB_ACTION_PATH" python -m leaklynx "${args[@]}"
+        PYTHONPATH="$GITHUB_ACTION_PATH" python -m leaklynx "${human_args[@]}"
         status=$?
 
         # Machine-readable counts for outputs, and the SARIF report.
         json_file="$(mktemp)"
-        PYTHONPATH="$GITHUB_ACTION_PATH" python -m leaklynx "${args[@]}" \
+        PYTHONPATH="$GITHUB_ACTION_PATH" python -m leaklynx "${base_args[@]}" \
           --format json --output "$json_file" --fail-on none > /dev/null
         count="$(python -c "import json,sys; print(len(json.load(open(sys.argv[1]))['findings']))" "$json_file" 2>/dev/null || echo 0)"
         echo "findings-count=$count" >> "$GITHUB_OUTPUT"
 
         if [ -n "$LL_SARIF_FILE" ]; then
-          PYTHONPATH="$GITHUB_ACTION_PATH" python -m leaklynx "${args[@]}" \
+          PYTHONPATH="$GITHUB_ACTION_PATH" python -m leaklynx "${base_args[@]}" \
             --format sarif --output "$LL_SARIF_FILE" --fail-on none > /dev/null
           echo "sarif-file=$LL_SARIF_FILE" >> "$GITHUB_OUTPUT"
         fi

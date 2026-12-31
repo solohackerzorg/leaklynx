@@ -41,6 +41,17 @@ handler();
 if (!els.out.innerHTML.includes('Clean')) {
   throw new Error('clean case failed: ' + els.out.innerHTML);
 }
+els.code.value = 'a = "AKIAIOSFODNN7EXAMPLE" b = "ASIAIOSFODNN7EXAMPLE"';
+handler();
+const awsCount = (els.out.innerHTML.match(/AWS access key ID/g) || []).length;
+if (awsCount !== 2) {
+  throw new Error('expected two AWS findings on one line: ' + els.out.innerHTML);
+}
+els.code.value = 'password = "<svg onload=alert(1)>"';
+handler();
+if (els.out.innerHTML.includes('<svg')) {
+  throw new Error('demo output is not HTML-escaped: ' + els.out.innerHTML);
+}
 console.log('DEMO OK');
 """
 

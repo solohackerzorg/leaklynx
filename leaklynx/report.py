@@ -5,6 +5,7 @@ import csv
 import io
 import json
 from collections import Counter
+from urllib.parse import quote
 
 from . import __version__
 from .scanner import SEVERITY_ORDER, sanitize_text
@@ -25,7 +26,7 @@ def text_report(result, color: bool = True, show_secret: bool = False) -> str:
                         color, bold=True))
     for f in findings:
         bar = fg(COLORS[f.severity], "▌", color, bold=True)
-        secret = f.secret if show_secret else f.redacted
+        secret = sanitize_text(f.secret if show_secret else f.redacted)
         lines.append(f"{bar} {pill(f.severity, color)} "
                      f"{fg(COLORS['accent'], f.rule_name, color, bold=True)}")
         lines.append(f"{bar}   📄 {sanitize_text(f.file)}:{f.line}   🔑 {secret}   [{f.source}]")
@@ -69,7 +70,7 @@ def _csv_cell(value):
     # Neutralise spreadsheet formula injection: a scanned file name or
     # value starting with =, +, - or @ must not execute when the CSV
     # report is opened in Excel or Sheets.
-    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+    if isinstance(value, str) and value.lstrip(" \t")[:1] in ("=", "+", "-", "@"):
         return "'" + value
     return value
 
@@ -107,7 +108,7 @@ def sarif_report(result, show_secret: bool = False) -> str:
                                 f"({f.secret if show_secret else f.redacted})"},
             "locations": [{
                 "physicalLocation": {
-                    "artifactLocation": {"uri": f.file},
+                    "artifactLocation": {"uri": quote(f.file.replace("\\", "/"), safe="/-._~")},
                     "region": {"startLine": max(f.line, 1)},
                 }
             }],
@@ -157,6 +158,13 @@ def github_annotations(result) -> str:
     return "\n".join(lines)
 
 
+def _md_cell(value: str) -> str:
+    # A file name or redacted value must not break out of its table
+    # cell or code span in the step summary.
+    return (sanitize_text(str(value)).replace("\\", "\\\\")
+            .replace("`", "\\`").replace("|", "\\|"))
+
+
 def markdown_summary(result) -> str:
     """Markdown table for $GITHUB_STEP_SUMMARY. Always redacted."""
     counts = summary_counts(result.findings)
@@ -175,9 +183,9 @@ def markdown_summary(result) -> str:
     for f in sorted(result.findings,
                     key=lambda x: (-SEVERITY_ORDER[x.severity],
                                    x.file, x.line)):
-        cell = sanitize_text(f.file).replace("|", "\\|")
+        cell = _md_cell(f.file)
         lines.append(f"| {f.severity} | {f.rule_name} | `{cell}` "
-                     f"| {f.line} | `{f.redacted}` |")
+                     f"| {f.line} | `{_md_cell(f.redacted)}` |")
     lines += ["", "Rotate every leaked secret. Deleting the line is "
               "not enough, git history remembers."]
     return "\n".join(lines) + "\n"

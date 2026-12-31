@@ -413,3 +413,138 @@ def test_action_and_precommit_files_exist():
     assert "upload-sarif" in action and "findings-count" in action
     hooks = (root / ".pre-commit-hooks.yaml").read_text()
     assert "id: leaklynx" in hooks and "id: leaklynx-staged" in hooks
+
+
+# --- cycle 10 regression tests (fake fixtures only) ---
+
+def test_config_file_unquoted_secrets_detected():
+    # AWS credentials files, INI and YAML hold unquoted values that the
+    # quoted-string generic rule cannot see.
+    assert "config-secret" in {f.rule_id for f in scan_line(
+        "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "credentials", 1)}
+    assert "config-secret" in {f.rule_id for f in scan_line(
+        "api_key = a8F3kL9mQ2xZ7pR4vN6", "settings.ini", 1)}
+    found = scan_line("password: Sup3rSecret99x # rotate me",
+                      "config.yaml", 1)
+    assert [f.secret for f in found if f.rule_id == "config-secret"] == \
+        ["Sup3rSecret99x"]
+
+
+def test_config_file_references_and_placeholders_ignored():
+    for line, name in (
+            ("token: ${{ secrets.MY_TOKEN }}", "ci.yml"),
+            ("password: ${DB_PASSWORD}", "config.yaml"),
+            ("api_key: your_api_key_here", "config.yaml"),
+            ("password: true", "config.yaml"),
+            ("# password: Sup3rSecret99x", "config.yaml"),
+            ("password = Sup3rSecret99x", "app.py"),
+            ('authors = [{ name = "Muhammad Naseer" }]', "pyproject.toml"),
+            ("secretName: tls-secret-name", "ingress.yaml"),
+            ("api_key_id: abcdef123456", "config.yaml")):
+        assert "config-secret" not in {f.rule_id for f in
+                                       scan_line(line, name, 1)}, line
+
+
+def test_utf16_and_utf32_files_scanned():
+    import tempfile
+    root = Path(tempfile.mkdtemp())
+    (root / "win.ini").write_bytes(
+        f'key = "{FAKE_AWS}"\n'.encode("utf-16"))
+    (root / "wide.txt").write_bytes(
+        f'key = "{FAKE_GH}"\n'.encode("utf-32"))
+    result = scan_paths([str(root)])
+    assert result.files_scanned == 2
+    assert {f.rule_id for f in result.findings} == \
+        {"aws-access-key", "github-token"}
+
+
+def test_secret_in_very_long_line_found_once():
+    line = "x" * 200_000 + f' key = "{FAKE_AWS}" ' + "y" * 200_000
+    found = [f for f in scan_line(line, "bundle.min.js", 1)
+             if f.rule_id == "aws-access-key"]
+    assert len(found) == 1
+    assert FAKE_AWS not in found[0].snippet
+
+
+def test_report_escapes_control_and_markdown_and_csv():
+    from leaklynx.report import markdown_summary
+    from leaklynx.scanner import Finding
+    evil = Finding(rule_id="config-secret", rule_name="Config secret",
+                   severity="high", file="a`b|c.py", line=1,
+                   secret="\x1b[31mSup3r|Secret`99",
+                   description="x")
+    result = ScanResult(findings=[evil], files_scanned=1)
+    assert "\x1b" not in text_report(result, color=False)
+    md = markdown_summary(result)
+    assert "a\\`b\\|c.py" in md
+    assert "\x1b" not in md and "|Secret" not in md
+    spaced = Finding(rule_id="aws-access-key", rule_name="AWS",
+                     severity="critical", file="  =cmd.py", line=1,
+                     secret=FAKE_AWS, description="x")
+    assert "'  =cmd" in csv_report(ScanResult(findings=[spaced]))
+
+
+def test_sarif_uri_is_percent_encoded():
+    from leaklynx.scanner import Finding
+    result = ScanResult(findings=[Finding(
+        rule_id="aws-access-key", rule_name="AWS access key ID",
+        severity="critical", file="my dir\\a#b.py", line=1,
+        secret=FAKE_AWS, description="x")])
+    uri = json.loads(sarif_report(result))["runs"][0]["results"][0][
+        "locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+    assert uri == "my%20dir/a%23b.py"
+
+
+def test_non_finite_max_size_rejected():
+    import pytest
+    from leaklynx.cli import main
+    for value in ("nan", "inf", "-inf"):
+        with pytest.raises(SystemExit):
+            main([".", "--max-size", value])
+
+
+def test_json_stdout_stays_machine_readable_with_annotations(capsys=None):
+    import tempfile
+    from leaklynx.cli import main
+    root = Path(tempfile.mkdtemp())
+    (root / "app.py").write_text(f'key = "{FAKE_AWS}"\n')
+    import contextlib
+    import io
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main([str(root), "-q", "--no-color", "--format", "json",
+                     "--annotations"])
+    assert code == 1
+    assert json.loads(out.getvalue())["findings"]
+    assert "::error" in err.getvalue()
+
+
+def test_diff_quoted_and_spaced_paths():
+    from leaklynx.scanner import _scan_diff
+    diff = (
+        "diff --git \"a/caf\\303\\251.py\" \"b/caf\\303\\251.py\"\n"
+        "--- \"a/caf\\303\\251.py\"\n"
+        "+++ \"b/caf\\303\\251.py\"\n"
+        "@@ -0,0 +1 @@\n"
+        f'+key = "{FAKE_AWS}"\n'
+        "diff --git a/my file.py b/my file.py\n"
+        "--- a/my file.py\n"
+        "+++ b/my file.py\n"
+        "@@ -0,0 +1 @@\n"
+        f'+key = "{FAKE_GH}"\n'
+    )
+    result = _scan_diff(diff, "staged")
+    assert [f.file for f in result.findings] == ["café.py", "my file.py"]
+    assert result.files_scanned == 2
+
+
+def test_action_summary_and_annotations_run_once():
+    root = Path(__file__).resolve().parents[1]
+    action = (root / "action.yml").read_text()
+    # The action scans three times (human, JSON, SARIF); the step
+    # summary and annotations must only be emitted by the human run,
+    # otherwise the summary table is appended three times.
+    assert action.count("--github-summary") == 1
+    assert action.count("--annotations") == 1
+    assert "human_args" in action

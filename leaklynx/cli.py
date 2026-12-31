@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -97,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     enable_windows_ansi()
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.max_size <= 0:
+    if not math.isfinite(args.max_size) or args.max_size <= 0:
         parser.error("--max-size must be greater than 0")
     if args.max_commits < 1:
         parser.error("--max-commits must be at least 1")
@@ -107,8 +108,9 @@ def main(argv: list[str] | None = None) -> int:
         for rule in RULES:
             print(f"{rule.id:<22} [{rule.severity:<8}] {rule.name}")
         print(f"{'env-secret':<22} [{'high':<8}] Secret in .env file")
+        print(f"{'config-secret':<22} [{'high':<8}] Secret in config file")
         print(f"{'high-entropy':<22} [{'medium':<8}] High-entropy string")
-        print(f"\n{len(RULES) + 2} checks in total.")
+        print(f"\n{len(RULES) + 3} checks in total.")
         return 0
     color = colors_enabled(args.no_color) and args.format == "text" and not args.output
 
@@ -137,7 +139,8 @@ def main(argv: list[str] | None = None) -> int:
 
     paths = args.paths
     if not paths and not args.staged and not args.git_history:
-        if sys.stdin.isatty() and sys.stdout.isatty():
+        if (args.format == "text" and not args.quiet
+                and sys.stdin.isatty() and sys.stdout.isatty()):
             picked = _interactive()
             if picked == ["--staged"]:
                 args.staged = True
@@ -217,7 +220,10 @@ def main(argv: list[str] | None = None) -> int:
         print(report)
 
     if args.annotations and result.findings:
-        print(github_annotations(result))
+        # Keep stdout machine-readable for JSON/CSV/SARIF consumers;
+        # workflow commands are still picked up from stderr.
+        print(github_annotations(result),
+              file=sys.stderr if args.format != "text" else sys.stdout)
     if args.github_summary:
         summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary_path:

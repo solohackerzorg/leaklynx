@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Added
+
+- **Config file scanning:** unquoted secret values in INI, YAML, TOML,
+  properties, `.npmrc` and AWS `credentials` files are now detected
+  (39 checks in total), with placeholder, `${VAR}`, GitHub Actions
+  `${{ secrets... }}` and vault-value filtering.
+- UTF-16 and UTF-32 encoded files are decoded and scanned instead of
+  being skipped as binary.
+
+### Fixed
+
+- GitHub Action appended the step summary three times (once per scan
+  run); summary and annotations now come from the human-readable run
+  only, and `entropy`/`annotations` inputs accept any letter case.
+- Staged/history scans now report the real file name for non-ASCII
+  paths git quotes in diffs, and added lines starting with `++ ` are
+  scanned instead of being mistaken for diff headers.
+- Reports escape terminal control characters in secret previews,
+  backticks/pipes in Markdown summary cells, leading-space formula
+  injection in CSV, and SARIF artifact URIs are percent-encoded.
+- `--format json --annotations` keeps stdout valid JSON (annotations
+  go to stderr), `--max-size nan/inf` is a clean error, and the
+  interactive menu no longer appears for JSON or `--quiet` runs.
+- Browser demo reports every secret on a line (not just the first per
+  rule), HTML-escapes finding output, and states it runs a subset of
+  the checks.
+
 ### Fixed
 
 - Browser demo Scan button did nothing: an invalid JavaScript regex

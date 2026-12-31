@@ -51,7 +51,9 @@ class Finding:
 
     @property
     def redacted(self) -> str:
-        s = self.secret
+        # Sanitised: the visible prefix/suffix of a secret must not
+        # carry terminal escapes into a report.
+        s = sanitize_text(self.secret)
         if len(s) <= 8:
             return s[:2] + "•••"
         return f"{s[:4]}••••{s[-2:]}"
@@ -106,6 +108,34 @@ def _snippet(line: str, secrets) -> str:
     return text[:160]
 
 
+_SECRET_KEY_WORDS = (
+    "secret", "token", "password", "passwd", "credential", "apikey",
+    "api_key", "api-key", "access_key", "access-key", "private_key",
+    "private-key", "encryption", "signing_key", "session_key",
+)
+# Keys that name or locate a secret rather than hold it, and words that
+# merely contain a hint ("authors" contains "auth").
+_NON_SECRET_SUFFIXES = (
+    "name", "id", "url", "uri", "arn", "path", "file", "dir",
+    "endpoint", "host", "version", "type", "provider", "header",
+)
+
+
+def _is_secret_key(key: str) -> bool:
+    leaf = key.rsplit("/", 1)[-1].rsplit(".", 1)[-1].lower()
+    if _ENV_PUBLIC_KEY.search(leaf):
+        return False
+    segments = [seg for seg in re.split(r"[_.\-]", leaf) if seg]
+    if segments and segments[-1] in _NON_SECRET_SUFFIXES:
+        return False
+    if leaf.endswith(_NON_SECRET_SUFFIXES) and leaf not in _NON_SECRET_SUFFIXES:
+        return False  # camelCase: secretName, apiKeyId, tokenUrl
+    if any(word in leaf for word in _SECRET_KEY_WORDS):
+        return True
+    return any(seg in ("auth", "authentication", "authorization", "pwd")
+               for seg in segments)
+
+
 def _is_env_file(file: str) -> bool:
     name = file.replace("\\", "/").rsplit("/", 1)[-1].lower()
     return name == ".env" or name.startswith(".env.") or name.endswith(".env")
@@ -117,7 +147,7 @@ def _env_secret(line: str):
     if not m:
         return None
     key, value = m.group(1), m.group(2).strip()
-    if _ENV_PUBLIC_KEY.search(key) or not _ENV_KEY_HINT.search(key):
+    if not _is_secret_key(key):
         return None
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
         value = value[1:-1]
@@ -133,6 +163,60 @@ def _env_secret(line: str):
         # is already reported by the db-url / basic-auth-url rules.
         return None
     if value.lower() in ("true", "false", "null", "none"):
+        return None
+    return value
+
+
+_CONFIG_EXTS = {
+    ".ini", ".cfg", ".conf", ".config", ".properties", ".yaml", ".yml",
+    ".toml", ".tfvars", ".npmrc", ".pypirc",
+}
+_CONFIG_NAMES = {"credentials", ".npmrc", ".pypirc"}
+_CONFIG_LINE = re.compile(
+    r"^\s*(?:[-*]\s*)?['\"]?([A-Za-z0-9_.\-/]+)['\"]?\s*[:=]\s*(.+?)\s*$")
+
+
+def _is_config_file(file: str) -> bool:
+    name = file.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if name in _CONFIG_NAMES:
+        return True
+    return any(name.endswith(ext) for ext in _CONFIG_EXTS)
+
+
+def _config_secret(line: str):
+    """Return an unquoted secret value from a config-file line.
+
+    INI, YAML, TOML, properties and AWS credentials files store
+    ``key = value`` / ``key: value`` without quotes, which the
+    quoted-string generic rule cannot see.
+    """
+    stripped = line.strip()
+    if not stripped or stripped.startswith(("#", ";")):
+        return None
+    if "_authToken=" in line:  # .npmrc registry auth line
+        value = line.split("_authToken=", 1)[1].strip().strip("'\"")
+        if len(value) >= 8 and not is_placeholder(value) and "${" not in value:
+            return value
+        return None
+    m = _CONFIG_LINE.match(line)
+    if not m:
+        return None
+    key, value = m.group(1), m.group(2).strip()
+    if not _is_secret_key(key):
+        return None
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        return None  # quoted values are covered by generic-assignment
+    if value[:1] in "[{":  # structured value, not a literal secret
+        return None
+    value = value.split(" #", 1)[0].split(" ;", 1)[0].strip().rstrip(",")
+    if len(value) < 8 or is_placeholder(value):
+        return None
+    if ("${" in value or "{{" in value or _ENV_VAR_REF.match(value)
+            or value.startswith(("$ANSIBLE_VAULT", "!vault", "vault:"))):
+        return None  # reference or encrypted vault value, not a literal
+    if "://" in value and " " not in value:
+        return None  # bare URL; embedded passwords have their own rules
+    if value.lower() in ("true", "false", "null", "none", "yes", "no"):
         return None
     return value
 
@@ -165,6 +249,15 @@ def scan_line(line: str, file: str, lineno: int, source: str = "file",
                 "A secret-looking variable holds a literal value in a .env "
                 "file. Keep .env out of git and rotate the value if it "
                 "was ever committed."))
+    if _is_config_file(file) and not _is_env_file(file):
+        value = _config_secret(line)
+        if value and not any(value in s or s in value for s in seen_secrets):
+            seen_secrets.add(value)
+            pending.append((
+                "config-secret", "Secret in config file", "high", value,
+                "A secret-looking setting holds a literal unquoted value "
+                "in a config file. Move it to an environment variable or "
+                "secrets manager and rotate it if it was ever committed."))
     if entropy:
         for value, _pos in entropy_candidates(line, entropy_threshold):
             if value in seen_secrets or any(value in s or s in value for s in seen_secrets):
@@ -268,6 +361,34 @@ def iter_files(paths, excludes, max_size: int):
                     yield fpath, rel
 
 
+def _decode_text(data: bytes):
+    """Decode a file's bytes, honouring UTF-8/16/32 BOMs.
+
+    Windows tools often save .ini/.env/config files as UTF-16; decoding
+    those as UTF-8 with errors ignored would silently miss every
+    secret in them. Returns None for binary data.
+    """
+    for bom, encoding in ((b"\xff\xfe\x00\x00", "utf-32"),
+                          (b"\x00\x00\xfe\xff", "utf-32"),
+                          (b"\xff\xfe", "utf-16"),
+                          (b"\xfe\xff", "utf-16"),
+                          (b"\xef\xbb\xbf", "utf-8-sig")):
+        if data.startswith(bom):
+            return data.decode(encoding, errors="ignore")
+    sample = data[:4096]
+    if b"\x00" in sample:
+        # BOM-less UTF-16: NULs sit almost entirely on one byte parity.
+        even_nuls = sample[0::2].count(0)
+        odd_nuls = sample[1::2].count(0)
+        pairs = max(len(sample) // 2, 1)
+        if odd_nuls > pairs * 0.3 and even_nuls < pairs * 0.05:
+            return data.decode("utf-16-le", errors="ignore")
+        if even_nuls > pairs * 0.3 and odd_nuls < pairs * 0.05:
+            return data.decode("utf-16-be", errors="ignore")
+        return None  # binary
+    return data.decode("utf-8", errors="ignore")
+
+
 def scan_paths(paths, excludes=(), max_size: int = 2_000_000,
                entropy: bool = True,
                entropy_threshold: float = 4.5) -> ScanResult:
@@ -277,10 +398,10 @@ def scan_paths(paths, excludes=(), max_size: int = 2_000_000,
             data = fpath.read_bytes()
         except OSError:
             continue
-        if b"\x00" in data[:4096]:  # binary
+        text = _decode_text(data)
+        if text is None:  # binary
             continue
         result.files_scanned += 1
-        text = data.decode("utf-8", errors="ignore")
         for i, line in enumerate(text.splitlines(), 1):
             result.lines_scanned += 1
             result.findings.extend(scan_line(
@@ -289,24 +410,69 @@ def scan_paths(paths, excludes=(), max_size: int = 2_000_000,
     return result
 
 
+def _diff_path(header: str):
+    """Extract the new-file path from a ``+++`` diff header.
+
+    Handles plain paths (including spaces), ``/dev/null`` for deleted
+    files, and git's C-style quoted paths for non-ASCII names, e.g.
+    ``+++ "b/caf\\303\\251.py"``.
+    """
+    rest = header[4:].strip()
+    if rest == "/dev/null":
+        return None
+    if rest.startswith('"'):
+        raw = bytearray()
+        i = 1
+        while i < len(rest) and rest[i] != '"':
+            ch = rest[i]
+            if ch == "\\" and i + 1 < len(rest):
+                nxt = rest[i + 1]
+                if nxt in "01234567":
+                    j = i + 1
+                    digits = ""
+                    while j < len(rest) and len(digits) < 3 and rest[j] in "01234567":
+                        digits += rest[j]
+                        j += 1
+                    raw.append(int(digits, 8) & 0xFF)
+                    i = j
+                    continue
+                raw.extend({"n": b"\n", "t": b"\t"}.get(
+                    nxt, nxt.encode("utf-8", "ignore")))
+                i += 2
+                continue
+            raw.extend(ch.encode("utf-8", "ignore"))
+            i += 1
+        path = raw.decode("utf-8", "ignore")
+    else:
+        path = rest.split("\t", 1)[0]
+    return path[2:] if path.startswith("b/") else path
+
+
 def _scan_diff(diff_text: str, source: str, entropy: bool = True,
                entropy_threshold: float = 4.5) -> ScanResult:
     result = ScanResult()
     current_file = "?"
     lineno = 0
     seen_files = set()
+    in_hunk = False
     for line in diff_text.splitlines():
-        if line.startswith("+++ b/"):
-            current_file = line[6:]
-            seen_files.add(current_file)
+        if line.startswith("diff --git "):
+            in_hunk = False
+            current_file = "?"
         elif line.startswith("@@"):
+            in_hunk = True
             try:
                 lineno = int(line.split("+")[1].split(",")[0].split(" ")[0]) - 1
             except (IndexError, ValueError):
                 lineno = 0
-        elif line.startswith("+") and not line.startswith("+++ "):
+        elif not in_hunk and line.startswith("+++ "):
+            path = _diff_path(line)
+            current_file = path if path is not None else "?"
+            if path is not None:
+                seen_files.add(path)
+        elif line.startswith("+") and (in_hunk or not line.startswith("+++ ")):
             # An added line whose content starts with "++" also starts
-            # with "+++"; only "+++ " (with a space) is a file header.
+            # with "+++"; only a header outside a hunk is a file header.
             lineno += 1
             result.lines_scanned += 1
             result.findings.extend(
