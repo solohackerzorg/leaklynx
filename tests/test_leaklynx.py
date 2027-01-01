@@ -666,7 +666,7 @@ def test_hook_installer_preserves_combined_hook_and_uses_python3():
     hooks.mkdir(parents=True, exist_ok=True)
     combined = "#!/bin/sh\n# run leaklynx plus lint\necho lint\n"
     (hooks / "pre-commit").write_text(combined)
-    with pytest.raises(RuntimeError, match="merge"):
+    with pytest.raises(RuntimeError, match="Merge"):
         install_pre_commit_hook(str(root))
     assert (hooks / "pre-commit").read_text() == combined
     (hooks / "pre-commit").unlink()
