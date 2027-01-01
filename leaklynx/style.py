@@ -80,7 +80,10 @@ def enable_windows_ansi() -> None:
 
 
 def colors_enabled(no_color: bool = False) -> bool:
-    if no_color or os.environ.get("NO_COLOR"):
+    # NO_COLOR disables colour by presence, even when set to "".
+    if no_color or "NO_COLOR" in os.environ:
+        return False
+    if os.environ.get("TERM") == "dumb":
         return False
     return sys.stdout.isatty()
 

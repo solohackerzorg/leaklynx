@@ -54,6 +54,21 @@ handler();
 if (els.out.innerHTML.includes('<svg')) {
   throw new Error('demo output is not HTML-escaped: ' + els.out.innerHTML);
 }
+els.code.value = 'my_api_key = "a8F3kL9mQ2xZ7pR4"\ndb_password: "Sup3rSecret99x"';
+handler();
+if (!els.out.innerHTML.includes('Hard-coded secret assignment')) {
+  throw new Error('prefixed key missed in demo: ' + els.out.innerHTML);
+}
+els.code.value = 'password = "testing12345"';
+handler();
+if (!els.out.innerHTML.includes('Hard-coded secret assignment')) {
+  throw new Error('real value suppressed as placeholder in demo: ' + els.out.innerHTML);
+}
+els.code.value = 'password = "test_password_1"';
+handler();
+if (!els.out.innerHTML.includes('Clean')) {
+  throw new Error('placeholder not ignored in demo: ' + els.out.innerHTML);
+}
 console.log('DEMO OK');
 """
 

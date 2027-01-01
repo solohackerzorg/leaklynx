@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leaklynx"
-version = "2.0.0"
+version = "2.2.0"
 description = "LeakLynx Secret Leak Guard: open source secret scanner for GitHub Actions, pre-commit and CLI that finds leaked API keys, tokens, passwords and private keys with SARIF, baseline and entropy detection"
 readme = "README.md"
 requires-python = ">=3.10"

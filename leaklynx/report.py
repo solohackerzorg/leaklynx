@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from collections import Counter
 from urllib.parse import quote
 
@@ -70,8 +71,12 @@ def _csv_cell(value):
     # Neutralise spreadsheet formula injection: a scanned file name or
     # value starting with =, +, - or @ must not execute when the CSV
     # report is opened in Excel or Sheets.
-    if isinstance(value, str) and value.lstrip(" \t")[:1] in ("=", "+", "-", "@"):
-        return "'" + value
+    if isinstance(value, str):
+        # Strip terminal controls first: a file name with ESC/newline
+        # must not land raw in the CSV.
+        value = sanitize_text(value)
+        if value.lstrip(" \t")[:1] in ("=", "+", "-", "@"):
+            return "'" + value
     return value
 
 
@@ -97,7 +102,7 @@ def sarif_report(result, show_secret: bool = False) -> str:
             seen.add(f.rule_id)
             rules.append({
                 "id": f.rule_id,
-                "name": f.rule_name.replace(" ", ""),
+                "name": re.sub(r"[^A-Za-z0-9]", "", f.rule_name),
                 "shortDescription": {"text": f.rule_name},
                 "fullDescription": {"text": f.description},
             })
@@ -108,7 +113,10 @@ def sarif_report(result, show_secret: bool = False) -> str:
                                 f"({f.secret if show_secret else f.redacted})"},
             "locations": [{
                 "physicalLocation": {
-                    "artifactLocation": {"uri": quote(f.file.replace("\\", "/"), safe="/-._~")},
+                    "artifactLocation": {"uri": quote(
+                        re.sub(r"^[A-Za-z]:/", "",
+                               f.file.replace("\\", "/")).lstrip("/"),
+                        safe="/-._~")},
                     "region": {"startLine": max(f.line, 1)},
                 }
             }],
@@ -161,8 +169,10 @@ def github_annotations(result) -> str:
 def _md_cell(value: str) -> str:
     # A file name or redacted value must not break out of its table
     # cell or code span in the step summary.
+    # GFM code spans do not process backslash escapes, so a backtick
+    # is replaced with a quote instead of being escaped.
     return (sanitize_text(str(value)).replace("\\", "\\\\")
-            .replace("`", "\\`").replace("|", "\\|"))
+            .replace("`", "'").replace("|", "\\|"))
 
 
 def markdown_summary(result) -> str:

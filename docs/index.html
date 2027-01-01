@@ -13,6 +13,16 @@
 <meta property="og:url" content="https://solohackerzorg.github.io/leaklynx/">
 <meta property="og:image" content="https://solohackerzorg.github.io/leaklynx/logo.svg">
 <meta name="twitter:card" content="summary">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"SoftwareApplication","name":"LeakLynx Secret Leak Guard","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux","softwareVersion":"2.2.0","url":"https://solohackerzorg.github.io/leaklynx/","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Muhammad Naseer","url":"https://github.com/solohackerzorg"}},
+{"@type":"FAQPage","mainEntity":[
+{"@type":"Question","name":"How do I check if my GitHub repository contains leaked API keys?","acceptedAnswer":{"@type":"Answer","text":"Clone the repository, run leaklynx . for the current code and leaklynx --git-history for past commits (the latest 500 by default). LeakLynx reports the file, line number, severity and a redacted preview of each credential it finds."}},
+{"@type":"Question","name":"I committed a secret to GitHub. What should I do?","acceptedAnswer":{"@type":"Answer","text":"Rotate or revoke the secret immediately at the provider. Removing the line or rewriting git history is not enough, because bots scrape public commits within minutes. Then move the new secret into an environment variable or a secrets manager, and add LeakLynx as a pre-commit hook so it cannot happen again."}},
+{"@type":"Question","name":"Does LeakLynx send my code or secrets anywhere?","acceptedAnswer":{"@type":"Answer","text":"No. LeakLynx runs fully offline on your machine, has zero dependencies, and redacts secrets in its output by default. This browser demo also scans locally in the page; nothing is uploaded."}},
+{"@type":"Question","name":"Can LeakLynx scan text without saving it to a file?","acceptedAnswer":{"@type":"Answer","text":"Yes. Pipe text into leaklynx --stdin, for example git show HEAD:app.py | leaklynx --stdin. Use --stdin-filename .env when the piped text is an env or config file so unquoted secrets are detected too."}}
+]}]}
+</script>
 <style>
 :root{--bg:#070b16;--card:#0d1526;--line:#1d2a47;--text:#e8eefc;--muted:#9fb3d9;--cyan:#00e5ff;--violet:#7c4dff;--pink:#ff40c8}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:"Segoe UI",system-ui,Arial,sans-serif}
@@ -24,24 +34,24 @@ h1{font-size:clamp(28px,5vw,44px);margin:22px 0 8px}.sub{color:var(--muted);font
 .badge b{color:var(--cyan)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;margin:22px 0}
 h2{margin:0 0 12px;font-size:22px}pre{background:#05080f;border:1px solid var(--line);border-radius:12px;padding:16px;overflow:auto;font-size:14px;line-height:1.55}
-code{color:#b7f4ff}textarea{width:100%;min-height:150px;background:#05080f;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:14px;font-family:Consolas,monospace;font-size:14px}
+code{color:#b7f4ff}textarea{width:100%;min-height:150px;background:#05080f;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:14px;font-family:Consolas,monospace;font-size:16px}
 button{background:linear-gradient(90deg,var(--cyan),var(--violet),var(--pink));border:0;color:#fff;font-weight:700;font-size:16px;padding:12px 26px;border-radius:999px;cursor:pointer;margin-top:12px}
 .finding{border-left:4px solid var(--pink);background:#05080f;border-radius:8px;padding:10px 14px;margin:10px 0;font-size:15px}
 .finding .sev{font-weight:800;text-transform:uppercase}.critical{color:#ff5c7a}.high{color:#ffb35c}.medium{color:#ffe35c}
 .clean{border-left:4px solid #2ee6a8;background:#05080f;border-radius:8px;padding:12px 14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
 .feat{background:#05080f;border:1px solid var(--line);border-radius:14px;padding:16px}.feat b{color:var(--cyan)}
-a{color:var(--cyan)}footer{text-align:center;color:var(--muted);margin-top:36px;font-size:14px}
+a{color:var(--cyan)}textarea:focus-visible,button:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}footer{text-align:center;color:var(--muted);margin-top:36px;font-size:14px}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="hero">
     <img src="logo.svg" alt="LeakLynx Secret Leak Guard logo">
-    <h1>Find leaked secrets before attackers do</h1>
+    <h1>LeakLynx: find leaked secrets before attackers do</h1>
     <p class="sub">A free, open source secret scanner that runs as a GitHub Action, a pre-commit hook and a Python CLI. Redacted by default, SARIF for the Security tab, baseline support, zero dependencies.</p>
     <div class="badges">
-      <span class="badge"><b>39</b> checks</span>
+      <span class="badge"><b>43</b> checks</span>
       <span class="badge"><b>SARIF</b> code scanning</span>
       <span class="badge"><b>Baseline</b> support</span>
       <span class="badge"><b>Entropy</b> detection</span>
@@ -51,11 +61,9 @@ a{color:var(--cyan)}footer{text-align:center;color:var(--muted);margin-top:36px;
 
   <div class="card">
     <h2>Try it in your browser</h2>
-    <p style="color:var(--muted)">Paste code below. Scanning happens locally in this page, nothing is uploaded. This browser demo runs a subset of the 39 checks; the CLI and GitHub Action run them all. Never paste a real secret anywhere; the sample uses fake values.</p>
+    <p style="color:var(--muted)">Paste code below. Scanning happens locally in this page, nothing is uploaded. This browser demo runs a subset of the 43 checks; the CLI and GitHub Action run them all. Never paste a real secret anywhere; the sample uses fake values.</p>
     <label for="code">Code to scan</label>
-    <textarea id="code">AWS_KEY = "AKIAIOSFODNN7EXAMPLE"
-api_key = os.environ["API_KEY"]
-password = "your_password_here"</textarea>
+    <textarea id="code" placeholder="Paste code to scan. A fake sample loads here when JavaScript is on."></textarea>
     <button id="scan" type="button">Scan with LeakLynx</button>
     <div id="out" style="margin-top:16px" aria-live="polite"></div>
   </div>
@@ -87,6 +95,18 @@ jobs:
     <div class="feat"><b>Offline and private</b><br>Your code never leaves your machine or your CI runner.</div>
   </div>
 
+  <div class="card">
+    <h2>Frequently asked questions</h2>
+    <h3>How do I check if my GitHub repository contains leaked API keys?</h3>
+    <p style="color:var(--muted)">Clone the repository, run <code>leaklynx .</code> for the current code and <code>leaklynx --git-history</code> for past commits (the latest 500 by default). LeakLynx reports the file, line number, severity and a redacted preview of each credential it finds.</p>
+    <h3>I committed a secret to GitHub. What should I do?</h3>
+    <p style="color:var(--muted)">Rotate or revoke the secret immediately at the provider. Removing the line or rewriting git history is not enough, because bots scrape public commits within minutes. Then move the new secret into an environment variable or a secrets manager, and add LeakLynx as a pre-commit hook so it cannot happen again.</p>
+    <h3>Does LeakLynx send my code or secrets anywhere?</h3>
+    <p style="color:var(--muted)">No. LeakLynx runs fully offline on your machine, has zero dependencies, and redacts secrets in its output by default. This browser demo also scans locally in the page; nothing is uploaded.</p>
+    <h3>Can LeakLynx scan text without saving it to a file?</h3>
+    <p style="color:var(--muted)">Yes. Pipe text into <code>leaklynx --stdin</code>, for example <code>git show HEAD:app.py | leaklynx --stdin</code>. Use <code>--stdin-filename .env</code> when the piped text is an env or config file so unquoted secrets are detected too.</p>
+  </div>
+
   <footer>
     Built by <a href="https://github.com/solohackerzorg">Muhammad Naseer</a> ·
     <a href="https://github.com/solohackerzorg/leaklynx">Source on GitHub</a> · MIT license
@@ -105,13 +125,24 @@ const RULES=[
  ["Shopify access token","critical",/\bshp(?:at|ca|pa|ss)_[A-Za-z0-9]{32,}\b/],
  ["DigitalOcean token","critical",/\bdop_v1_[0-9a-f]{64}\b/],
  ["JSON Web Token (JWT)","medium",/\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b/],
- ["Hard-coded secret assignment","high",/(?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*['"`]([^'"`\s]{8,})['"`]/i]
+ ["Stripe webhook secret","high",/\bwhsec_[A-Za-z0-9]{16,}\b/],
+ ["Google OAuth client secret","high",/\bGOCSPX-[A-Za-z0-9_\-]{20,}\b/],
+ ["Slack app-level token","high",/\bxapp-[A-Za-z0-9\-]{10,}\b/],
+ ["PuTTY private key","critical",/PuTTY-User-Key-File-\d+:/],
+ ["Hard-coded secret assignment","high",/['"`]?(?:[A-Za-z][A-Za-z0-9]{0,30}[-_]){0,4}(?:api[-_]?key|apikey|secret[-_]?key|client[-_]?secret|access[-_]?token|refresh[-_]?token|session[-_]?key|access[-_]?key|auth[-_]?token|private[-_]?token|private[-_]?key|encryption[-_]?key|signing[-_]?key|secret|token|password|passwd|pwd)\b['"`]?\s*[:=]\s*['"`]([^'"`\s]{8,})['"`]/i]
 ];
-const PLACEHOLDER=/^(x+|your[-_ ]|example|sample|dummy|test|changeme|placeholder|insert|replace|todo|none|null|\$\{|<)/i;
-function redact(s){return s.length<=8?s.slice(0,2)+"•••":s.slice(0,4)+"••••"+s.slice(-2)}
+const PLACEHOLDER=/^(x{3,}|\*{3,}|\.{3,}|your[-_ ]|(?:example|sample|dummy|test|insert|replace|todo|none|null|undefined|true|false|placeholder|changeme|change[-_ ]?me)(?:[-_ ]|\d|$)|(?:password123?|admin123?|letmein|secret123?)(?:[-_ ]|$)|\$\{|<)/i;
+function redact(s){return s.length<=8?"••••":s.slice(0,4)+"••••"+s.slice(-2)}
 function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 const ta=document.getElementById("code");
-ta.value=ta.value.replace("\napi_key", "\nstripe_key = \""+"sk_"+"live_"+"4eC39HqLyjWDarjtT1zdp7dc"+"\"\napi_key");
+if(!ta.value.trim()){
+ ta.value='AWS_KEY = "'+"AKIA"+"IOSFODNN7EXAMPLE"+'"\n'
+  +'stripe_key = "'+"sk_"+"live_"+"4eC39HqLyjWDarjtT1zdp7dc"+'"\n'
+  +'api_key = os.environ["API_KEY"]\n'
+  +'password = "your_password_here"';
+}else if(ta.value.includes("\napi_key")){
+ ta.value=ta.value.replace("\napi_key", "\nstripe_key = \""+"sk_"+"live_"+"4eC39HqLyjWDarjtT1zdp7dc"+"\"\napi_key");
+}
 document.getElementById("scan").addEventListener("click",()=>{
  try{
   const lines=document.getElementById("code").value.split("\n");

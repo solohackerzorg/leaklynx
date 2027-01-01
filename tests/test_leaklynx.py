@@ -477,7 +477,7 @@ def test_report_escapes_control_and_markdown_and_csv():
     result = ScanResult(findings=[evil], files_scanned=1)
     assert "\x1b" not in text_report(result, color=False)
     md = markdown_summary(result)
-    assert "a\\`b\\|c.py" in md
+    assert "a'b\\|c.py" in md
     assert "\x1b" not in md and "|Secret" not in md
     spaced = Finding(rule_id="aws-access-key", rule_name="AWS",
                      severity="critical", file="  =cmd.py", line=1,
@@ -548,3 +548,254 @@ def test_action_summary_and_annotations_run_once():
     assert action.count("--github-summary") == 1
     assert action.count("--annotations") == 1
     assert "human_args" in action
+
+
+# --- v2.2.0 regression tests (fake fixtures only) ---
+
+def test_prefixed_secret_keys_detected():
+    for line in ('my_api_key = "a8F3kL9mQ2xZ7pR4"',
+                 'db_password = "Sup3rSecret99x"',
+                 'app_secret = "a8F3kL9mQ2xZ7pR4"',
+                 'jwt_secret = "a8F3kL9mQ2xZ7pR4"',
+                 'refresh_token = "a8F3kL9mQ2xZ7pR4"'):
+        assert "generic-assignment" in rules(line), line
+    found = scan_line('db_password: "Sup3rSecret99x"', "config.yaml", 1)
+    assert "generic-assignment" in {f.rule_id for f in found}
+    for line in ('password_hash = "Sup3rSecret99x"',
+                 'api_key_id = "a8F3kL9mQ2xZ7pR4"',
+                 'tokenizer = "Sup3rSecret99x"',
+                 'secretary = "Sup3rSecret99x"'):
+        assert "generic-assignment" not in rules(line), line
+
+
+def test_placeholder_prefix_needs_boundary():
+    for value in ("testing12345", "testament9!x", "examplesecret99",
+                  "insertionkey42", "noneShallPass99"):
+        assert not is_placeholder(value), value
+    for value in ("test_password_1", "your_api_key_here", "changeme123",
+                  "password123", "example_key_1"):
+        assert is_placeholder(value), value
+    assert "generic-assignment" in rules('password = "testing12345"')
+
+
+def test_env_and_config_key_vocabulary():
+    for line in ("PASSWD=Sup3rSecret99x", "PASSPHRASE=Sup3rSecret99x",
+                 "DB_PASS=Sup3rSecret99x", "my.api-key=a8F3kL9mQ2xZ7pR4"):
+        assert "env-secret" in {f.rule_id for f in
+                                scan_line(line, ".env", 1)}, line
+    assert scan_line("PASSPORT_NUMBER=Sup3rSecret99x", ".env", 1) == []
+    for line, name in (("passphrase: Sup3rSecret99x", "config.yaml"),
+                       ("passwd = Sup3rSecret99x", "settings.ini"),
+                       ("signingkey: a8F3kL9mQ2xZ7pR4", "config.yaml"),
+                       ("privatekey: a8F3kL9mQ2xZ7pR4", "config.yaml")):
+        assert "config-secret" in {f.rule_id for f in
+                                   scan_line(line, name, 1)}, line
+
+
+def test_snippet_never_leaks_uncaptured_tail():
+    token = "abcDEF1234567890+/xyzXYZ=="
+    found = scan_line(f"Authorization: Bearer {token}", "a.py", 1)
+    bearer = [f for f in found if f.rule_id == "bearer-token"]
+    assert bearer and bearer[0].secret == token
+    assert token not in bearer[0].snippet
+    assert "xyzXYZ" not in bearer[0].snippet
+    two = scan_line(
+        'a="postgres://u:Passw0rd99@h1.example/db" '
+        'b="mysql://u:OtherPass99@h2.example/db"', "a.py", 1)
+    assert len([f for f in two if f.rule_id == "db-url"]) == 2
+    for f in two:
+        assert "Passw0rd99" not in f.snippet
+        assert "OtherPass99" not in f.snippet
+
+
+def test_short_secret_redaction_reveals_nothing():
+    from leaklynx.scanner import Finding
+    short = Finding(rule_id="db-url", rule_name="DB", severity="critical",
+                    file="a.py", line=1, secret="abc", description="x")
+    assert "ab" not in short.redacted and "abc" not in short.redacted
+    eight = Finding(rule_id="db-url", rule_name="DB", severity="critical",
+                    file="a.py", line=1, secret="abcd1234", description="x")
+    assert "abcd" not in eight.redacted
+
+
+def test_fifo_does_not_hang_tree_scan():
+    import os
+    import tempfile
+    import pytest
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("mkfifo unavailable")
+    root = Path(tempfile.mkdtemp())
+    (root / "app.py").write_text(f'key = "{FAKE_AWS}"\n')
+    os.mkfifo(root / "pipe")
+    result = scan_paths([str(root)])
+    assert len(result.findings) == 1
+    with pytest.raises((OSError, RuntimeError), match="regular"):
+        scan_paths([str(root / "pipe")])
+
+
+def test_tiny_max_size_rejected_not_false_clean():
+    import pytest
+    from leaklynx.cli import main
+    with pytest.raises(SystemExit):
+        main([".", "--max-size", "0.0000001"])
+
+
+def test_exclude_applies_to_diff_scan():
+    from leaklynx.scanner import _scan_diff
+    diff = (
+        "diff --git a/tests/fixture.py b/tests/fixture.py\n"
+        "--- a/tests/fixture.py\n"
+        "+++ b/tests/fixture.py\n"
+        "@@ -0,0 +1 @@\n"
+        f'+key = "{FAKE_AWS}"\n'
+    )
+    assert _scan_diff(diff, "staged").findings
+    assert _scan_diff(diff, "staged", excludes=["tests/*"]).findings == []
+
+
+def test_hook_installer_preserves_combined_hook_and_uses_python3():
+    import tempfile
+    import pytest
+    from leaklynx.scanner import _git, install_pre_commit_hook
+    root = Path(tempfile.mkdtemp())
+    _git(["init", "-q"], str(root))
+    hooks = root / "custom-hooks"
+    _git(["config", "core.hooksPath", str(hooks)], str(root))
+    if _git(["rev-parse", "--git-path", "hooks"], str(root)).strip() != str(hooks):
+        pytest.skip("git hooksPath is overridden by this environment")
+    hooks.mkdir(parents=True, exist_ok=True)
+    combined = "#!/bin/sh\n# run leaklynx plus lint\necho lint\n"
+    (hooks / "pre-commit").write_text(combined)
+    with pytest.raises(RuntimeError, match="merge"):
+        install_pre_commit_hook(str(root))
+    assert (hooks / "pre-commit").read_text() == combined
+    (hooks / "pre-commit").unlink()
+    hook = install_pre_commit_hook(str(root))
+    script = hook.read_text()
+    assert "command -v leaklynx" in script
+    assert "python3 -m leaklynx" in script
+    assert "\npython -m leaklynx" not in script
+    # Reinstalling over our own hook is fine.
+    assert install_pre_commit_hook(str(root)) == hook
+
+
+def test_no_color_presence_and_term_dumb_disable_colour():
+    import os
+    from unittest import mock
+    from leaklynx import style
+    fake_sys = mock.Mock()
+    fake_sys.stdout.isatty.return_value = True
+    with mock.patch.object(style, "sys", fake_sys):
+        with mock.patch.dict(os.environ, {"NO_COLOR": ""}, clear=True):
+            assert style.colors_enabled() is False
+        with mock.patch.dict(os.environ, {"TERM": "dumb"}, clear=True):
+            assert style.colors_enabled() is False
+        with mock.patch.dict(os.environ, {"TERM": "xterm"}, clear=True):
+            assert style.colors_enabled() is True
+
+
+def test_report_escaping_residuals():
+    from leaklynx.report import markdown_summary
+    from leaklynx.scanner import Finding
+    evil = Finding(rule_id="env-secret", rule_name="Secret in .env file",
+                   severity="high", file="a\x1b`b|c.py", line=1,
+                   secret="Sup3rSecret99x", description="x")
+    result = ScanResult(findings=[evil], files_scanned=1)
+    assert "\x1b" not in csv_report(result)
+    sarif = json.loads(sarif_report(result))
+    name = sarif["runs"][0]["tool"]["driver"]["rules"][0]["name"]
+    assert name == "Secretinenvfile"
+    md = markdown_summary(result)
+    assert "a?'b\\|c.py" in md
+    win = Finding(rule_id="aws-access-key", rule_name="AWS access key ID",
+                  severity="critical", file="C:\\repo\\a.py", line=1,
+                  secret=FAKE_AWS, description="x")
+    uri = json.loads(sarif_report(ScanResult(findings=[win])))["runs"][0][
+        "results"][0]["locations"][0]["physicalLocation"][
+        "artifactLocation"]["uri"]
+    assert uri == "repo/a.py"
+
+
+def test_new_provider_rules_and_tls_db_schemes():
+    cases = {
+        "stripe-webhook-secret": 't = "' + "whsec_" + "A1b2C3d4E5f6G7h8" + '"',
+        "google-oauth-secret": 't = "' + "GOCSPX-" + "A1b2C3d4E5f6G7h8I9j0" + '"',
+        "slack-app-token": 't = "' + "xapp-" + "1-A0123-4567890-abcdef" + '"',
+        "putty-private-key": "PuTTY-User-Key-File-2: ssh-rsa",
+    }
+    for rule_id, line in cases.items():
+        assert rule_id in rules(line), rule_id
+    for scheme in ("rediss", "amqps", "mariadb", "cockroachdb"):
+        line = f'DB = "{scheme}://admin:Sup3rSecret99@db.example.com/app"'
+        assert "db-url" in rules(line), scheme
+
+
+def test_version_and_rule_count():
+    import leaklynx
+    from leaklynx.patterns import RULES
+    assert leaklynx.__version__ == "2.2.0"
+    root = Path(__file__).resolve().parents[1]
+    assert 'version = "2.2.0"' in (root / "pyproject.toml").read_text()
+    assert len(RULES) + 3 == 43
+
+
+def _run_cli(args, stdin_bytes=b""):
+    import os
+    env = {**os.environ,
+           "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    return subprocess.run(
+        [sys.executable, "-m", "leaklynx", *args], input=stdin_bytes,
+        capture_output=True, env=env)
+
+
+def test_stdin_scanning():
+    bad = _run_cli(["--stdin", "--format", "json"],
+                   f'key = "{FAKE_AWS}"\n'.encode())
+    assert bad.returncode == 1
+    payload = json.loads(bad.stdout.decode())
+    assert payload["findings"][0]["file"] == "stdin.txt"
+    assert payload["findings"][0]["source"] == "stdin"
+    assert FAKE_AWS.encode() not in bad.stdout
+    clean = _run_cli(["--stdin"], b"print('hello')\n")
+    assert clean.returncode == 0 and b"Clean" in clean.stdout
+    env = _run_cli(["--stdin", "--stdin-filename", ".env", "--format", "json"],
+                   b"API_KEY=a8F3kL9mQ2xZ7pR4vN6\n")
+    assert env.returncode == 1
+    assert json.loads(env.stdout.decode())["findings"][0]["rule"] == "env-secret"
+    both = _run_cli(["--stdin", "."], b"print('hello')\n")
+    assert both.returncode == 2
+    binary = _run_cli(["--stdin"], b"\x00\x01\x02\x03binary")
+    assert binary.returncode == 2
+    oversize = _run_cli(["--stdin", "--max-size", "0.00001"],
+                        b"x" * 100)
+    assert oversize.returncode == 2
+
+
+def test_output_inside_scanned_tree_not_rescanned():
+    import tempfile
+    from leaklynx.cli import main
+    root = Path(tempfile.mkdtemp())
+    (root / "app.py").write_text(f'key = "{FAKE_AWS}"\n')
+    report = root / "report.json"
+    for _ in range(2):
+        code = main([str(root), "-q", "--no-color", "--format", "json",
+                     "--show-secrets", "--output", str(report)])
+        assert code == 1
+        payload = json.loads(report.read_text())
+        assert len(payload["findings"]) == 1
+
+
+def test_write_baseline_with_min_severity_warns(capsys=None):
+    import contextlib
+    import io
+    import tempfile
+    from leaklynx.cli import main
+    root = Path(tempfile.mkdtemp())
+    (root / "app.py").write_text(f'key = "{FAKE_AWS}"\n')
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        code = main([str(root), "-q", "--no-color",
+                     "--min-severity", "critical",
+                     "--write-baseline", str(root / "baseline.json")])
+    assert code == 0
+    assert "partial" in err.getvalue().lower()

@@ -16,6 +16,7 @@ leaklynx .                # scan the current project
 leaklynx --staged         # scan staged changes (pre-commit mode)
 leaklynx --git-history    # scan secrets in past commits (500 by default)
 leaklynx --install-hook   # block secret commits automatically
+git show HEAD:app.py | leaklynx --stdin   # scan piped text, no temp file
 ```
 
 ## Why use a secrets scanner?
@@ -24,11 +25,11 @@ Developers leak credentials by accident every day: an API key pasted for a quick
 
 ## Features
 
-- **39 checks** for real credential formats: AWS, Google, GitHub, GitLab, Slack, Stripe, Shopify, Square, OpenAI, Anthropic, OpenRouter, SendGrid, Twilio, npm, PyPI, Telegram, Discord, DigitalOcean, Linear, Supabase, Cloudflare, HashiCorp Vault, Doppler, age secret keys, JWTs, Azure, Heroku, PEM private keys, database URLs with passwords, embedded-credential URLs, Bearer tokens, `.env` and config-file secrets and high-entropy strings. Run `leaklynx --list-rules` for the full list.
-- **Generic secret detection** for `api_key = "..."`, `password = "..."`, `client_secret = "..."` style assignments, including quoted keys in JSON and dict literals (`{"password": "..."}`), with placeholder filtering so `your_api_key_here` and `changeme` do not cry wolf.
+- **43 checks** for real credential formats: AWS, Google (API keys and OAuth client secrets), GitHub, GitLab, Slack (tokens, webhooks and app-level tokens), Stripe (secret keys and webhook secrets), Shopify, Square, OpenAI, Anthropic, OpenRouter, SendGrid, Twilio, npm, PyPI, Telegram, Discord, DigitalOcean, Linear, Supabase, Cloudflare, HashiCorp Vault, Doppler, age secret keys, JWTs, Azure, Heroku, PEM and PuTTY private keys, database URLs with passwords (including TLS schemes such as `rediss://` and `amqps://`), embedded-credential URLs, Bearer tokens, `.env` and config-file secrets and high-entropy strings. Run `leaklynx --list-rules` for the full list.
+- **Generic secret detection** for `api_key = "..."`, `password = "..."`, `client_secret = "..."` style assignments, including prefixed names such as `my_api_key`, `db_password` and `refresh_token`, and quoted keys in JSON and dict literals (`{"password": "..."}`), with placeholder filtering so `your_api_key_here` and `changeme` do not cry wolf.
 - **`.env` and config file scanning:** unquoted `KEY=value` secrets in `.env`, `.env.production` and `*.env` files are caught too, and so are unquoted values in INI, YAML, TOML, properties and AWS `credentials` files (`aws_secret_access_key = ...`, `password: ...`), while placeholders, `${VAR}` and `${{ secrets... }}` references, vault values and public keys such as `NEXT_PUBLIC_...` are ignored. UTF-16 and UTF-32 encoded files (common from Windows editors) are decoded and scanned instead of being skipped as binary.
 - **High-entropy detection** using Shannon entropy to catch random-looking secrets that match no known format, while skipping plain hashes and checksums.
-- **Three scan modes:** files and folders, staged git changes for pre-commit checks, and full git history to audit secrets committed in the past.
+- **Four scan modes:** files and folders, staged git changes for pre-commit checks, git history (500 commits by default) to audit secrets committed in the past, and `--stdin` for piped text, so editors and CI snippets can scan without writing a temp file that might itself get committed.
 - **GitHub Action:** one step in your workflow, with pull request annotations on the exact diff line, a step summary table, SARIF upload to the Security tab, baseline and exclude inputs, and a `findings-count` output.
 - **Pre-commit, two ways:** the pre-commit framework hooks (`leaklynx`, `leaklynx-staged`) or the built-in installer, `leaklynx --install-hook`, which blocks any commit containing a high or critical secret.
 - **Baseline support:** accept known findings once with `--write-baseline`, then only new leaks fail the build. Baselines store fingerprints, never the secrets themselves.
@@ -76,7 +77,7 @@ jobs:
 
 Outputs: `findings-count` and `sarif-file`. Annotations, summaries and SARIF are always redacted, so a leaked value never lands in a public CI log.
 
-**Baseline workflow:** run `leaklynx . --write-baseline .leaklynx-baseline.json` once, commit the baseline (it stores fingerprints, never secrets), then pass `baseline: .leaklynx-baseline.json` to the action. Only new leaks fail the build.
+**Baseline workflow:** run `leaklynx . --write-baseline .leaklynx-baseline.json` once, commit the baseline (it stores fingerprints, never secrets), then pass `baseline: .leaklynx-baseline.json` to the action. Only new leaks fail the build. Fingerprints include the file path as scanned, so write and check the baseline the same way (for example always from the repository root); moving a file, or switching between a tree scan and `--staged`, can make a known finding look new again. Writing a baseline together with `--min-severity` stores only the findings at that severity, so later default-severity runs report the rest as new; LeakLynx warns when you do this.
 
 ## Pre-commit hook
 
@@ -85,7 +86,7 @@ With the [pre-commit](https://pre-commit.com) framework:
 ```yaml
 repos:
   - repo: https://github.com/solohackerzorg/leaklynx
-    rev: v2.0.0
+    rev: v2.2.0
     hooks:
       - id: leaklynx-staged
 ```
@@ -125,6 +126,15 @@ Audit git history for secrets committed in the past:
 
 ```bash
 leaklynx --git-history --max-commits 1000
+```
+
+Scan piped text without saving it to a file (add `--stdin-filename .env`
+when the piped text is an env or config file, so unquoted secrets are
+detected too):
+
+```bash
+git show HEAD:app.py | leaklynx --stdin
+cat .env | leaklynx --stdin --stdin-filename .env
 ```
 
 Install the pre-commit hook so leaks are blocked automatically:
@@ -196,6 +206,10 @@ No. LeakLynx runs fully offline on your machine, has zero dependencies, and reda
 ### Can I use LeakLynx in CI or GitHub Actions?
 
 Yes. Use the Secret Leak Guard action (`solohackerzorg/leaklynx@v2`) for pull request annotations, a step summary and SARIF upload to the Security tab, or run the CLI directly: it exits with code 1 when a finding meets the `--fail-on` threshold (high by default) and writes JSON, CSV or SARIF reports.
+
+### Can LeakLynx scan text without saving it to a file?
+
+Yes. Pipe text into `leaklynx --stdin`, for example `git show HEAD:app.py | leaklynx --stdin`. Use `--stdin-filename .env` when the piped text is an env or config file so unquoted secrets are detected too. Reports, baselines, `--fail-on` and annotations work the same as in file mode, and binary or oversized input is a clean error instead of a false clean.
 
 ### What is a high-entropy string and why is it flagged?
 

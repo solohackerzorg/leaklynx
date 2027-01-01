@@ -20,10 +20,12 @@ from .report import (
 )
 from .scanner import (
     SEVERITY_ORDER,
+    decode_text,
     install_pre_commit_hook,
     scan_git_history,
     scan_paths,
     scan_staged,
+    scan_text,
 )
 from .style import banner, colors_enabled, enable_windows_ansi, gradient
 
@@ -39,6 +41,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--git-history", action="store_true", help="scan git history for secrets ever committed")
     p.add_argument("--max-commits", type=int, default=500, help="history depth for --git-history")
     p.add_argument("--install-hook", action="store_true", help="install LeakLynx as a git pre-commit hook")
+    p.add_argument("--stdin", action="store_true",
+                   help="scan text piped on standard input, for example "
+                        "git show HEAD:app.py | leaklynx --stdin")
+    p.add_argument("--stdin-filename", metavar="NAME", default=None,
+                   help="file name to report for --stdin input and to use "
+                        "for .env/config detection (default: stdin.txt)")
     p.add_argument("--format", choices=["text", "json", "csv", "sarif"], default="text")
     p.add_argument("--output", "-o", help="write the report to this file")
     p.add_argument("--min-severity", choices=list(SEVERITY_ORDER), default="low")
@@ -46,8 +54,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="exit 1 when a finding is at least this severe (default: high)")
     p.add_argument("--exclude", action="append", default=[], metavar="GLOB",
                    help="exclude paths matching GLOB (repeatable)")
-    p.add_argument("--max-size", type=float, default=2.0, metavar="MB",
-                   help="skip files larger than this many MB (default: 2)")
+    p.add_argument("--max-size", type=float, default=None, metavar="MB",
+                   help="skip files larger than this many MB (default: 2); "
+                        "also caps --stdin input")
     p.add_argument("--no-entropy", action="store_true", help="disable high-entropy detection")
     p.add_argument("--entropy-threshold", type=float, default=4.5, metavar="BITS",
                    help="Shannon entropy threshold for random-looking "
@@ -96,10 +105,34 @@ def _interactive() -> list[str] | None:
 
 def main(argv: list[str] | None = None) -> int:
     enable_windows_ansi()
+    # A file name with surrogateescape bytes must not crash report
+    # printing/writing with UnicodeEncodeError.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")  # type: ignore[union-attr]
+        except Exception:
+            pass
     parser = build_parser()
     args = parser.parse_args(argv)
-    if not math.isfinite(args.max_size) or args.max_size <= 0:
-        parser.error("--max-size must be greater than 0")
+    if args.max_size is not None and (
+            not math.isfinite(args.max_size) or args.max_size <= 0
+            or int(args.max_size * 1_000_000) < 1):
+        # A size that rounds to 0 bytes would skip every file and
+        # report a false Clean.
+        parser.error("--max-size is too small (minimum 0.000001 MB)")
+    max_size_bytes = max(1, int((args.max_size or 2.0) * 1_000_000))
+    if args.stdin and (args.paths or args.staged or args.git_history
+                       or args.install_hook):
+        parser.error("--stdin cannot be combined with paths, --staged, "
+                     "--git-history or --install-hook")
+    if args.stdin_filename and not args.stdin:
+        parser.error("--stdin-filename requires --stdin")
+    if (args.staged or args.git_history) and args.max_size is not None:
+        print("Warning: --max-size does not apply to "
+              "--staged/--git-history; ignoring it.", file=sys.stderr)
+    if args.stdin and args.exclude:
+        print("Warning: --exclude does not apply to --stdin; "
+              "ignoring it.", file=sys.stderr)
     if args.max_commits < 1:
         parser.error("--max-commits must be at least 1")
     if not 0 < args.entropy_threshold <= 8:
@@ -114,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     color = colors_enabled(args.no_color) and args.format == "text" and not args.output
 
-    if not args.quiet and args.format == "text":
+    if not args.quiet and args.format == "text" and not args.stdin:
         print(banner(color))
         print()
 
@@ -138,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     paths = args.paths
-    if not paths and not args.staged and not args.git_history:
+    if not paths and not args.staged and not args.git_history and not args.stdin:
         if (args.format == "text" and not args.quiet
                 and sys.stdin.isatty() and sys.stdout.isatty()):
             picked = _interactive()
@@ -153,18 +186,46 @@ def main(argv: list[str] | None = None) -> int:
 
     entropy = not args.no_entropy
     try:
-        if args.staged:
+        if args.stdin:
+            buffer = getattr(sys.stdin, "buffer", None)
+            if buffer is not None:
+                data = buffer.read(max_size_bytes + 1)
+            else:
+                data = sys.stdin.read().encode("utf-8", "ignore")
+            if len(data) > max_size_bytes:
+                print(f"❌ stdin input is larger than --max-size "
+                      f"({max_size_bytes} bytes); refusing to scan a "
+                      "truncated input.", file=sys.stderr)
+                return 2
+            text = decode_text(data)
+            if text is None:
+                print("❌ stdin input looks binary; pipe text instead.",
+                      file=sys.stderr)
+                return 2
+            result = scan_text(
+                text, filename=args.stdin_filename or "stdin.txt",
+                entropy=entropy,
+                entropy_threshold=args.entropy_threshold)
+        elif args.staged:
             result = scan_staged(cwd=repo, entropy=entropy,
-                                 entropy_threshold=args.entropy_threshold)
+                                 entropy_threshold=args.entropy_threshold,
+                                 excludes=args.exclude)
         elif args.git_history:
             result = scan_git_history(
                 cwd=repo, entropy=entropy, max_commits=args.max_commits,
-                entropy_threshold=args.entropy_threshold)
+                entropy_threshold=args.entropy_threshold,
+                excludes=args.exclude)
         else:
+            # Never scan our own report/baseline files when they sit
+            # inside the scanned tree (a --show-secrets report would
+            # re-flag itself on the next run).
+            own_files = [item for item in (args.output, args.write_baseline,
+                                           args.baseline) if item]
             result = scan_paths(
                 paths, excludes=args.exclude,
-                max_size=int(args.max_size * 1_000_000), entropy=entropy,
-                entropy_threshold=args.entropy_threshold)
+                max_size=max_size_bytes, entropy=entropy,
+                entropy_threshold=args.entropy_threshold,
+                exclude_paths=own_files)
     except (RuntimeError, OSError) as exc:
         print(f"❌ {exc}", file=sys.stderr)
         return 2
@@ -174,10 +235,17 @@ def main(argv: list[str] | None = None) -> int:
                        if SEVERITY_ORDER[f.severity] >= min_level]
 
     if args.write_baseline:
+        if args.min_severity != "low":
+            print("Warning: writing a partial baseline because "
+                  "--min-severity filters findings; later runs at the "
+                  "default severity will report the rest as new.",
+                  file=sys.stderr)
         data = {"fingerprints": sorted({f.fingerprint for f in result.findings})}
         try:
-            Path(args.write_baseline).write_text(json.dumps(data, indent=2))
-        except OSError as exc:
+            Path(args.write_baseline).write_text(
+                json.dumps(data, indent=2), encoding="utf-8",
+                errors="backslashreplace")
+        except (OSError, UnicodeError) as exc:
             print(f"❌ Cannot write baseline: {exc}", file=sys.stderr)
             return 2
         print(f"✅ Baseline written: {args.write_baseline} "
@@ -211,8 +279,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.output:
         try:
-            Path(args.output).write_text(report, encoding="utf-8")
-        except OSError as exc:
+            Path(args.output).write_text(report, encoding="utf-8",
+                                         errors="backslashreplace")
+        except (OSError, UnicodeError) as exc:
             print(f"❌ Cannot write report: {exc}", file=sys.stderr)
             return 2
         print(f"📄 Report written: {args.output} ({len(result.findings)} findings)")
@@ -228,9 +297,10 @@ def main(argv: list[str] | None = None) -> int:
         summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary_path:
             try:
-                with open(summary_path, "a", encoding="utf-8") as fh:
+                with open(summary_path, "a", encoding="utf-8",
+                          errors="backslashreplace") as fh:
                     fh.write(markdown_summary(result))
-            except OSError as exc:
+            except (OSError, UnicodeError) as exc:
                 print(f"Cannot write step summary: {exc}", file=sys.stderr)
     if args.fail_on == "none":
         return 0

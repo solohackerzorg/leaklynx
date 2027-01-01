@@ -24,6 +24,9 @@ RULES: list[Rule] = [
     Rule("private-key", "Private key (PEM)", "critical",
          _r(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----"),
          "A PEM private key block is committed in plain text."),
+    Rule("putty-private-key", "PuTTY private key", "critical",
+         _r(r"PuTTY-User-Key-File-\d+:"),
+         "A PuTTY private key file is committed in plain text."),
     Rule("aws-access-key", "AWS access key ID", "critical",
          _r(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b"),
          "AWS access key ID. Pair it with a secret key and the account is open."),
@@ -36,6 +39,9 @@ RULES: list[Rule] = [
     Rule("google-api-key", "Google API key", "high",
          _r(r"\bAIza[0-9A-Za-z_\-]{35}\b"),
          "Google API key (Maps, Firebase, YouTube and more)."),
+    Rule("google-oauth-secret", "Google OAuth client secret", "high",
+         _r(r"\bGOCSPX-[A-Za-z0-9_\-]{20,}\b"),
+         "Google OAuth client secret; can impersonate your app in OAuth flows."),
     Rule("github-token", "GitHub token", "critical",
          _r(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}\b"),
          "GitHub personal/OAuth/app token."),
@@ -48,12 +54,18 @@ RULES: list[Rule] = [
     Rule("slack-token", "Slack token", "high",
          _r(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b"),
          "Slack bot/user/app token."),
+    Rule("slack-app-token", "Slack app-level token", "high",
+         _r(r"\bxapp-[A-Za-z0-9\-]{10,}\b"),
+         "Slack app-level token; can open Socket Mode connections as your app."),
     Rule("slack-webhook", "Slack webhook URL", "high",
          _r(r"https://hooks\.slack\.com/services/T[A-Za-z0-9_/]+"),
          "Slack incoming webhook URL; anyone can post to the channel."),
     Rule("stripe-key", "Stripe secret key", "critical",
          _r(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}\b"),
          "Stripe secret/restricted key. Live keys move real money."),
+    Rule("stripe-webhook-secret", "Stripe webhook secret", "high",
+         _r(r"\bwhsec_[A-Za-z0-9]{16,}\b"),
+         "Stripe webhook signing secret; can forge webhook events."),
     Rule("openai-key", "OpenAI API key", "high",
          _r(r"\bsk-(?!ant-|or-)(?:proj-)?[A-Za-z0-9_\-]{20,}\b"),
          "OpenAI API key; leaked keys get drained for credits."),
@@ -82,13 +94,13 @@ RULES: list[Rule] = [
          _r(r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b"),
          "A signed JWT hard-coded in source. Check its expiry and claims."),
     Rule("db-url", "Database URL with password", "critical",
-         _r(r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^\s:'\"/@]+:([^\s'\"/@]{3,})@"),
+         _r(r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|cockroachdb)://[^\s:'\"/@]+:([^\s'\"/@]{3,})@"),
          "Database/queue connection string with an embedded password.", secret_group=1),
     Rule("basic-auth-url", "URL with embedded credentials", "high",
          _r(r"https?://[^\s:'\"/@]+:([^\s'\"/@]{3,})@[^\s'\"]+"),
          "HTTP URL with a password in it.", secret_group=1),
     Rule("bearer-token", "Hard-coded Bearer token", "high",
-         _r(r"(?i)['\"]?authorization['\"]?\s*[:=]\s*['\"]?Bearer\s+([A-Za-z0-9._\-]{16,})"),
+         _r(r"(?i)['\"]?authorization['\"]?\s*[:=]\s*['\"]?Bearer\s+([A-Za-z0-9._\-+/=]{16,})"),
          "Hard-coded Authorization Bearer token.", secret_group=1),
     Rule("azure-storage", "Azure storage connection string", "critical",
          _r(r"(?i)DefaultEndpointsProtocol=https;AccountName=[^;]+;AccountKey=([A-Za-z0-9+/=]{40,})"),
@@ -128,15 +140,20 @@ RULES: list[Rule] = [
          _r(r"\bsk-or-v1-[0-9a-f]{64}\b"),
          "OpenRouter API key; leaked keys get drained for credits."),
     Rule("generic-assignment", "Hard-coded secret assignment", "high",
-         _r(r"(?i)['\"`]?\b(?:api[_\-]?key|apikey|secret[_\-]?key|client[_\-]?secret|access[_\-]?token|access[_\-]?key|auth[_\-]?token|private[_\-]?token|private[_\-]?key|encryption[_\-]?key|signing[_\-]?key|secret|token|password|passwd|pwd)\b['\"`]?\s*[:=]\s*['\"`]([^'\"`\s]{8,})['\"`]"),
+         _r(r"(?i)['\"`]?(?:[A-Za-z][A-Za-z0-9]{0,30}[_\-]){0,4}(?:api[_\-]?key|apikey|secret[_\-]?key|client[_\-]?secret|access[_\-]?token|refresh[_\-]?token|session[_\-]?key|access[_\-]?key|auth[_\-]?token|private[_\-]?token|private[_\-]?key|encryption[_\-]?key|signing[_\-]?key|secret|token|password|passwd|pwd)\b['\"`]?\s*[:=]\s*['\"`]([^'\"`\s]{8,})['\"`]"),
          "A secret-looking variable assigned a literal value.", secret_group=1),
 ]
 
 # Values that are obviously placeholders, not real secrets.
 _PLACEHOLDER = re.compile(
-    r"(?i)^(x+|\*+|\.+|your[_\- ]|example|sample|dummy|test|changeme|change[_\- ]?me|"
-    r"placeholder|insert|replace|todo|none|null|undefined|true|false|password123?|"
-    r"admin123?|letmein|secret123?|\$\{|<[^>]+>|\{\{)"
+    # The word must end at a separator, digit or end of value, so real
+    # values such as "testing12345" or "noneShallPass99" are not
+    # suppressed just for starting with a placeholder word.
+    r"(?i)^(?:x{3,}|\*{3,}|\.{3,}|your[_\- ]|"
+    r"(?:example|sample|dummy|test|insert|replace|todo|none|null|undefined|"
+    r"true|false|placeholder|changeme|change[_\- ]?me)(?:[_\- ]|\d|$)|"
+    r"(?:password123?|admin123?|letmein|secret123?)(?:[_\- ]|$)|"
+    r"\$\{|<[^>]+>|\{\{)"
 )
 _ENV_REF = re.compile(r"(?i)(os\.environ|process\.env|getenv|env\(|config\[|settings\.|vault)")
 

@@ -5,6 +5,7 @@ import fnmatch
 import hashlib
 import os
 import re
+import stat
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,7 +30,7 @@ ALLOW_MARKER = "leaklynx:allow"
 # .env files hold unquoted KEY=value secrets, which quoted-string rules
 # cannot see. These patterns power the dedicated env-secret check.
 _ENV_LINE = re.compile(
-    r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$")
+    r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.\-]*)\s*=\s*(.+?)\s*$")
 _ENV_KEY_HINT = re.compile(
     r"(?i)(secret|token|password|passwd|pwd|api[_-]?key|access[_-]?key|"
     r"private[_-]?key|credential|auth|encryption|signing|session[_-]?key)")
@@ -55,7 +56,8 @@ class Finding:
         # carry terminal escapes into a report.
         s = sanitize_text(self.secret)
         if len(s) <= 8:
-            return s[:2] + "•••"
+            # Reveal nothing: 2 chars of a 3-8 char secret is most of it.
+            return "••••"
         return f"{s[:4]}••••{s[-2:]}"
 
     @property
@@ -102,16 +104,45 @@ def _snippet(line: str, secrets) -> str:
     # a line holding two credentials must not leak the second one in
     # full through the first finding's snippet.
     text = sanitize_text(line.strip())
+    # Token characters that may belong to the same credential as a
+    # partially captured secret. "=" is only masked on the right
+    # (base64 padding), so "key=<secret>" keeps its context.
+    left_chars = set(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/._-")
+    right_chars = left_chars | {"="}
     for secret in sorted(secrets, key=len, reverse=True):
-        if secret and secret in text:
-            text = text.replace(secret, secret[:4] + "••••")
+        if not secret:
+            continue
+        redaction = "••••" if len(secret) <= 8 else secret[:4] + "••••"
+        # Mask the secret plus token characters directly adjacent to
+        # it: a rule that captures only part of a longer token must
+        # not leave the un-captured head/tail visible. Done with
+        # find/expand, not a regex, so very long lines stay linear.
+        parts = []
+        start = 0
+        while True:
+            idx = text.find(secret, start)
+            if idx == -1:
+                parts.append(text[start:])
+                break
+            left = idx
+            while left > start and text[left - 1] in left_chars:
+                left -= 1
+            right = idx + len(secret)
+            while right < len(text) and text[right] in right_chars:
+                right += 1
+            parts.append(text[start:left])
+            parts.append(redaction)
+            start = right
+        text = "".join(parts)
     return text[:160]
 
 
 _SECRET_KEY_WORDS = (
-    "secret", "token", "password", "passwd", "credential", "apikey",
-    "api_key", "api-key", "access_key", "access-key", "private_key",
-    "private-key", "encryption", "signing_key", "session_key",
+    "secret", "token", "password", "passwd", "passphrase", "credential",
+    "apikey", "api_key", "api-key", "access_key", "access-key", "accesskey",
+    "private_key", "private-key", "privatekey", "encryption",
+    "signing_key", "signingkey", "session_key",
 )
 # Keys that name or locate a secret rather than hold it, and words that
 # merely contain a hint ("authors" contains "auth").
@@ -132,7 +163,10 @@ def _is_secret_key(key: str) -> bool:
         return False  # camelCase: secretName, apiKeyId, tokenUrl
     if any(word in leaf for word in _SECRET_KEY_WORDS):
         return True
-    return any(seg in ("auth", "authentication", "authorization", "pwd")
+    # Segment match only, so "passport_number" stays clean while
+    # "db_pass" is caught.
+    return any(seg in ("auth", "authentication", "authorization", "pwd",
+                       "pass", "passwd", "passphrase")
                for seg in segments)
 
 
@@ -304,15 +338,21 @@ def _ignored(rel: str, patterns: list[str]) -> bool:
     )
 
 
-def iter_files(paths, excludes, max_size: int):
+def iter_files(paths, excludes, max_size: int, exclude_paths=()):
     seen: set[str] = set()  # resolved paths, so overlaps scan once
+    excluded_resolved = set()
+    for item in exclude_paths:
+        try:
+            excluded_resolved.add(str(Path(item).resolve()))
+        except OSError:
+            excluded_resolved.add(str(Path(item).absolute()))
 
     def fresh(path: Path) -> bool:
         try:
             key = str(path.resolve())
         except OSError:
             key = str(path.absolute())
-        if key in seen:
+        if key in seen or key in excluded_resolved:
             return False
         seen.add(key)
         return True
@@ -326,7 +366,8 @@ def iter_files(paths, excludes, max_size: int):
             if _ignored(path.name, excludes) or _ignored(str(path), excludes):
                 continue
             try:
-                if path.stat().st_size > max_size:
+                st = path.stat()
+                if not stat.S_ISREG(st.st_mode) or st.st_size > max_size:
                     continue
             except OSError:
                 continue
@@ -334,6 +375,9 @@ def iter_files(paths, excludes, max_size: int):
                 yield path, path.name
             continue
         if not path.is_dir():
+            if os.path.lexists(path):
+                # FIFO/socket/device: reading it could block forever.
+                raise OSError(f"not a regular file or folder: {raw}")
             # Never report "clean" for a path that does not exist:
             # a typo in CI must fail loudly, not pass the gate.
             raise FileNotFoundError(f"path does not exist: {raw}")
@@ -353,7 +397,10 @@ def iter_files(paths, excludes, max_size: int):
                 if _ignored(rel, ignore) or _ignored(rel, excludes):
                     continue
                 try:
-                    if fpath.stat().st_size > max_size:
+                    st = fpath.stat()
+                    # Skip FIFOs/sockets/devices: read_bytes() on a
+                    # FIFO blocks forever and hangs the whole scan.
+                    if not stat.S_ISREG(st.st_mode) or st.st_size > max_size:
                         continue
                 except OSError:
                     continue
@@ -391,12 +438,19 @@ def _decode_text(data: bytes):
 
 def scan_paths(paths, excludes=(), max_size: int = 2_000_000,
                entropy: bool = True,
-               entropy_threshold: float = 4.5) -> ScanResult:
+               entropy_threshold: float = 4.5,
+               exclude_paths=()) -> ScanResult:
     result = ScanResult()
-    for fpath, rel in iter_files(paths, list(excludes), max_size):
+    for fpath, rel in iter_files(paths, list(excludes), max_size,
+                                 exclude_paths=exclude_paths):
         try:
-            data = fpath.read_bytes()
+            # Cap the read: a file that grows after the size check
+            # must not load unbounded data into memory.
+            with fpath.open("rb") as fh:
+                data = fh.read(max_size + 1)
         except OSError:
+            continue
+        if len(data) > max_size:
             continue
         text = _decode_text(data)
         if text is None:  # binary
@@ -407,6 +461,24 @@ def scan_paths(paths, excludes=(), max_size: int = 2_000_000,
             result.findings.extend(scan_line(
                 line, rel, i, entropy=entropy,
                 entropy_threshold=entropy_threshold))
+    return result
+
+
+# Public alias for callers that decode piped input the same way files
+# are decoded (UTF-16/32 BOMs honoured, binary returns None).
+decode_text = _decode_text
+
+
+def scan_text(text: str, filename: str = "stdin.txt",
+              source: str = "stdin", entropy: bool = True,
+              entropy_threshold: float = 4.5) -> ScanResult:
+    """Scan text piped in (``--stdin``) without writing a temp file."""
+    result = ScanResult(files_scanned=1)
+    for i, line in enumerate(text.splitlines(), 1):
+        result.lines_scanned += 1
+        result.findings.extend(scan_line(
+            line, filename, i, source=source, entropy=entropy,
+            entropy_threshold=entropy_threshold))
     return result
 
 
@@ -449,7 +521,7 @@ def _diff_path(header: str):
 
 
 def _scan_diff(diff_text: str, source: str, entropy: bool = True,
-               entropy_threshold: float = 4.5) -> ScanResult:
+               entropy_threshold: float = 4.5, excludes=()) -> ScanResult:
     result = ScanResult()
     current_file = "?"
     lineno = 0
@@ -468,12 +540,14 @@ def _scan_diff(diff_text: str, source: str, entropy: bool = True,
         elif not in_hunk and line.startswith("+++ "):
             path = _diff_path(line)
             current_file = path if path is not None else "?"
-            if path is not None:
+            if path is not None and not _ignored(path, list(excludes)):
                 seen_files.add(path)
         elif line.startswith("+") and (in_hunk or not line.startswith("+++ ")):
             # An added line whose content starts with "++" also starts
             # with "+++"; only a header outside a hunk is a file header.
             lineno += 1
+            if current_file != "?" and _ignored(current_file, list(excludes)):
+                continue
             result.lines_scanned += 1
             result.findings.extend(
                 scan_line(line[1:], current_file, lineno, source=source,
@@ -488,26 +562,34 @@ def _scan_diff(diff_text: str, source: str, entropy: bool = True,
 
 
 def _git(args: list[str], cwd: str = ".") -> str:
-    proc = subprocess.run(["git"] + args, cwd=cwd, capture_output=True,
-                          text=True, errors="ignore")
+    try:
+        proc = subprocess.run(["git"] + args, cwd=cwd, capture_output=True,
+                              text=True, errors="ignore", timeout=300)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"git command timed out after 300s: git {' '.join(args[:2])}"
+        ) from exc
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or "git command failed")
     return proc.stdout
 
 
 def scan_staged(cwd: str = ".", entropy: bool = True,
-                entropy_threshold: float = 4.5) -> ScanResult:
+                entropy_threshold: float = 4.5, excludes=()) -> ScanResult:
     diff = _git(["diff", "--cached", "-U0", "--no-color"], cwd)
-    return _scan_diff(diff, "staged", entropy, entropy_threshold)
+    return _scan_diff(diff, "staged", entropy, entropy_threshold,
+                      excludes=excludes)
 
 
 def scan_git_history(cwd: str = ".", entropy: bool = True,
                      max_commits: int = 500,
-                     entropy_threshold: float = 4.5) -> ScanResult:
+                     entropy_threshold: float = 4.5,
+                     excludes=()) -> ScanResult:
     if max_commits < 1:
         raise ValueError("max_commits must be at least 1")
     diff = _git(["log", "-p", "-U0", "--no-color", f"-{max_commits}", "--all"], cwd)
-    result = _scan_diff(diff, "history", entropy, entropy_threshold)
+    result = _scan_diff(diff, "history", entropy, entropy_threshold,
+                        excludes=excludes)
     # Same secret in many commits: keep first occurrence per fingerprint.
     seen, unique = set(), []
     for f in result.findings:
@@ -529,13 +611,34 @@ def install_pre_commit_hook(cwd: str = ".") -> Path:
         raise RuntimeError(
             f"cannot create hooks directory {hooks}: {exc}") from exc
     hook = hooks / "pre-commit"
+    # Prefer the console entry point, fall back to python3 (plain
+    # "python" does not exist on many Linux systems and would block
+    # every commit).
     script = (
         "#!/bin/sh\n"
         "# LeakLynx pre-commit hook: block commits containing secrets\n"
-        "python -m leaklynx --staged --fail-on high\n"
+        "if command -v leaklynx >/dev/null 2>&1; then\n"
+        "  exec leaklynx --staged --fail-on high --quiet --no-color\n"
+        "fi\n"
+        "exec python3 -m leaklynx --staged --fail-on high --quiet --no-color\n"
     )
-    if hook.exists() and "leaklynx" not in hook.read_text(errors="ignore"):
-        raise RuntimeError(f"existing pre-commit hook found at {hook}; not overwriting")
+    if hook.exists():
+        existing = hook.read_text(errors="ignore")
+        lines = [line.strip() for line in existing.splitlines()
+                 if line.strip()]
+        # Only overwrite a hook that is exactly a previous LeakLynx
+        # hook; a combined hook with other checks must be preserved.
+        ours = "# LeakLynx pre-commit hook" in existing and all(
+            line.startswith(("#!", "# LeakLynx", "if command -v leaklynx",
+                             "exec leaklynx", "exec python3 -m leaklynx",
+                             "python -m leaklynx"))
+            or line == "fi"
+            for line in lines)
+        if not ours:
+            raise RuntimeError(
+                f"existing pre-commit hook found at {hook}; not "
+                "overwriting. Merge this line into it manually: "
+                "leaklynx --staged --fail-on high")
     hook.write_text(script)
     hook.chmod(0o755)
     return hook
