@@ -107,6 +107,17 @@ Or run it without installing:
 python -m leaklynx .
 ```
 
+### Docker (GitHub Container Registry)
+
+No Python needed. Mount the project you want to scan read-only:
+
+```bash
+docker run --rm -v "$PWD:/scan:ro" ghcr.io/solohackerzorg/leaklynx:latest /scan
+docker run --rm -v "$PWD:/scan:ro" -w /scan ghcr.io/solohackerzorg/leaklynx:2.2.0 --git-history --max-commits 1000
+```
+
+The image includes `git`, so history and staged-change scans work against the mounted repository. Nothing is uploaded; scanning happens inside the container.
+
 ## Quick start
 
 Scan a project folder:
